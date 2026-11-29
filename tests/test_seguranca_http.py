@@ -226,6 +226,8 @@ def _rodar() -> int:
     resposta = ns_json["_responder_json_bytes"](None, {"a": "á"})
     checar("respostas JSON não expõem Access-Control-Allow-Origin",
            b"Access-Control-Allow-Origin" not in resposta)
+    checar("respostas JSON não são cacheadas (estado ao vivo)",
+           b"Cache-Control: no-store" in resposta)
     fonte_process = _fonte_metodo("_process_request")
     checar("_process_request exige Host local na API de mídia",
            "_midia_local" in fonte_process

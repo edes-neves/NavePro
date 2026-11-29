@@ -504,7 +504,7 @@ class JanelaOrdemServicoMixin:
                 # Fixa a escolha no servicos.json para reabrir nesta ordem.
                 if dados.get("_servico_selecionado") != sid:
                     dados["_servico_selecionado"] = sid
-                    if not _salvar_servicos_json(dados):
+                    if not _salvar_dados():
                         log.debug("Não foi possível guardar a programação "
                                   "selecionada em servicos.json.")
                 _carregar_itens()
@@ -519,7 +519,7 @@ class JanelaOrdemServicoMixin:
             dia_selecionado[0] = chave
             if dados.get("_dia_selecionado") != chave:
                 dados["_dia_selecionado"] = chave
-                if not _salvar_servicos_json(dados):
+                if not _salvar_dados():
                     log.debug("Não foi possível guardar o dia selecionado "
                               "em servicos.json.")
             _atualizar_botoes_dia()
@@ -610,7 +610,7 @@ class JanelaOrdemServicoMixin:
                 _restaurar_rotulo_servico()
                 return
             serv["nome"] = novo
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 serv["nome"] = original
                 _restaurar_rotulo_servico()
                 tkinter.messagebox.showwarning(
@@ -848,6 +848,61 @@ class JanelaOrdemServicoMixin:
                 tkinter.messagebox.showwarning(
                     "⚠️", "Não foi possível salvar a marcação dos itens.",
                     parent=janela)
+
+        def _sincronizar_marcacoes_do_disco() -> None:
+            """Traz do JSON as marcações feitas por outra via.
+
+            O controle remoto (e a execução de um item) grava direto em
+            ``servicos.json``. A janela mantém uma cópia em memória, então
+            sem esta leitura a lista continuaria mostrando o estado antigo e
+            um salvamento posterior sobrescreveria a marcação do celular.
+            Marcações locais ainda pendentes de gravação são preservadas.
+            """
+            disco = _carregar_servicos_json()
+            no_disco: dict[tuple, bool] = {}
+            for serv in disco.get("servicos") or []:
+                if not isinstance(serv, dict):
+                    continue
+                for item in serv.get("itens") or []:
+                    if isinstance(item, dict):
+                        no_disco[(serv.get("id"),
+                                  str(item.get("id") or ""))] = bool(
+                                      item.get("reproduzido"))
+            alterados: list[str] = []
+            for serv in dados.get("servicos") or []:
+                if not isinstance(serv, dict):
+                    continue
+                for item in serv.get("itens") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    chave = (serv.get("id"), str(item.get("id") or ""))
+                    if chave in _marcacoes_pendentes:
+                        continue
+                    if chave not in no_disco:
+                        continue
+                    novo = no_disco[chave]
+                    if bool(item.get("reproduzido")) != novo:
+                        item["reproduzido"] = novo
+                        alterados.append(chave[1])
+            for iid in alterados:
+                _sincronizar_marca_item(iid)
+
+        def _salvar_dados() -> bool:
+            """Salva a janela sem atropelar marcações feitas no celular."""
+            _sincronizar_marcacoes_do_disco()
+            return _salvar_servicos_json(dados)
+
+        def _sincronizar_marcacoes_periodicamente() -> None:
+            try:
+                if not janela.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            _sincronizar_marcacoes_do_disco()
+            try:
+                janela.after(2000, _sincronizar_marcacoes_periodicamente)
+            except tk.TclError:
+                pass
 
         def _alternar_reproduzido(iid: str) -> None:
             serv = _servico_atual()
@@ -1200,7 +1255,7 @@ class JanelaOrdemServicoMixin:
                 if it.get("duracao_estimada_segundos") != valor:
                     it["duracao_estimada_segundos"] = valor
                     alterou = True
-            if alterou and not _salvar_servicos_json(dados):
+            if alterou and not _salvar_dados():
                 log.debug("Não foi possível guardar as durações em "
                           "servicos.json.")
 
@@ -1540,7 +1595,7 @@ class JanelaOrdemServicoMixin:
                 return "break"
             itens_antigos = serv.get("itens")
             serv["itens"] = novo
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 serv["itens"] = itens_antigos
                 log.warning("Não foi possível salvar a reordenação por arrastar.")
                 return "break"
@@ -1644,7 +1699,7 @@ class JanelaOrdemServicoMixin:
             ids_remover = {it.get("id") for it in alvos}
             serv["itens"] = [x for x in (serv.get("itens") or [])
                              if x.get("id") not in ids_remover]
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 serv["itens"] = itens_antigos
                 tkinter.messagebox.showwarning(
                     "⚠️", "Não foi possível salvar a remoção em servicos.json.",
@@ -2127,7 +2182,7 @@ class JanelaOrdemServicoMixin:
             dados["_proximo_id_servico"] = max(
                 dados.get("_proximo_id_servico", 1), novo_id + 1)
             dados["_servico_selecionado"] = novo_id
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 dados["servicos"] = [s for s in dados["servicos"]
                                      if s.get("id") != novo_id]
                 dados["_proximo_id_servico"] = novo_id
@@ -2156,7 +2211,7 @@ class JanelaOrdemServicoMixin:
             if not nome:
                 return
             serv["nome"] = nome
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 tkinter.messagebox.showwarning(
                     "⚠️", "Não foi possível salvar em servicos.json.", parent=janela)
                 return
@@ -2194,7 +2249,7 @@ class JanelaOrdemServicoMixin:
                 dados["_servico_selecionado"] = restantes[0].get("id")
             else:
                 dados.pop("_servico_selecionado", None)
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 dados["servicos"] = servicos_antes
                 if selecionado_antes is None:
                     dados.pop("_servico_selecionado", None)
@@ -3415,7 +3470,7 @@ class JanelaOrdemServicoMixin:
                     if vers_salvos:
                         novo_item["versiculos"] = vers_salvos
                     itens.append(novo_item)
-                if not _salvar_servicos_json(dados):
+                if not _salvar_dados():
                     if original is not None:
                         itens[idx] = original
                     else:
@@ -3487,7 +3542,7 @@ class JanelaOrdemServicoMixin:
                 return
             itens[idx_atual], itens[idx_novo] = itens[idx_novo], itens[idx_atual]
             serv["itens"] = itens
-            if not _salvar_servicos_json(dados):
+            if not _salvar_dados():
                 tkinter.messagebox.showwarning(
                     "⚠️", "Não foi possível salvar a reordenação.", parent=janela)
                 return
@@ -3674,3 +3729,10 @@ class JanelaOrdemServicoMixin:
             servico_selecionado_id[0] = None
             _restaurar_rotulo_servico()
             _carregar_itens()
+
+        # O controle remoto grava direto no servicos.json: relê as marcações
+        # periodicamente para a lista do computador não ficar desatualizada.
+        try:
+            janela.after(2000, _sincronizar_marcacoes_periodicamente)
+        except tk.TclError:
+            pass

@@ -2365,7 +2365,7 @@ function iniciar() {
   // grava em servicos.json; o item aberto é recarregado periodicamente).
   setInterval(function() {
     if (SERVICO_SEL) carregarItensServico();
-  }, 5000);
+  }, 2500);
   // Mantém as opções "Manter vídeos do YouTube" sincronizadas com o PC,
   // sem precisar recarregar a página no celular.
   setInterval(function() {

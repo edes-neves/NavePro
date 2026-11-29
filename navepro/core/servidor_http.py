@@ -1043,9 +1043,10 @@ class ServidorAsyncHTTP:
         header = (
             f"HTTP/1.1 {status} {status_text.get(status, 'OK')}\r\n"
             f"Content-Type: application/json; charset=utf-8\r\n"
+            "Cache-Control: no-store\r\n"
             f"Content-Length: {len(body)}\r\n"
-            f"Connection: close\r\n"
-            f"\r\n"
+            "Connection: close\r\n"
+            "\r\n"
         ).encode()
         return header + body
 

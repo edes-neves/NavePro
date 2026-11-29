@@ -337,6 +337,26 @@ def _ns_marcacoes(disco, pendentes=None, salvar_ok=True):
     return ns
 
 
+def _ns_sincronizacao(disco, dados):
+    """Executa a releitura das marcações do JSON e o save protegido."""
+    salvos = []
+    sincronizados = []
+    ns = {
+        "_marcacoes_pendentes": {},
+        "_carregar_servicos_json": lambda: copy.deepcopy(disco),
+        "_salvar_servicos_json": (
+            lambda dados_novos: salvos.append(copy.deepcopy(dados_novos))
+            or True),
+        "_sincronizar_marca_item": lambda iid: sincronizados.append(iid),
+        "dados": dados,
+    }
+    ns = _carregar_ns("_sincronizar_marcacoes_do_disco",
+                      "_salvar_dados", **ns)
+    ns["_salvos"] = salvos
+    ns["_sincronizados"] = sincronizados
+    return ns
+
+
 def _ns_tick(tocando, iid=None):
     atrasos = []
     atualizou = []
@@ -620,6 +640,49 @@ def _rodar():
           ns10c["_cards"])
     check("fechar a janela não mostra aviso de falha",
           not ns10c["_avisos"], ns10c["_avisos"])
+
+    # ── 10b) Marcações feitas no celular chegam à janela do PC ──────
+    disco_sync = {"servicos": [{"id": 1, "itens": [
+        {"id": "10", "reproduzido": True},
+        {"id": "11", "reproduzido": True},
+    ]}]}
+    dados_sync = {"servicos": [{"id": 1, "itens": [
+        {"id": "10", "reproduzido": False},
+        {"id": "11", "reproduzido": False},
+    ]}]}
+    ns_sync = _ns_sincronizacao(disco_sync, dados_sync)
+    ns_sync["_sincronizar_marcacoes_do_disco"]()
+    itens_sync = ns_sync["dados"]["servicos"][0]["itens"]
+    check("janela relê marcação feita no controle remoto",
+          all(it["reproduzido"] for it in itens_sync), itens_sync)
+    check("cartões alterados são atualizados na tela",
+          ns_sync["_sincronizados"] == ["10", "11"],
+          ns_sync["_sincronizados"])
+
+    dados_pend = {"servicos": [{"id": 1, "itens": [
+        {"id": "10", "reproduzido": False},
+        {"id": "11", "reproduzido": False},
+    ]}]}
+    ns_pend = _ns_sincronizacao(disco_sync, dados_pend)
+    ns_pend["_marcacoes_pendentes"][(1, "11")] = (False, False)
+    ns_pend["_sincronizar_marcacoes_do_disco"]()
+    itens_pend = ns_pend["dados"]["servicos"][0]["itens"]
+    check("marcação local pendente não é desfeita pela releitura",
+          itens_pend[0]["reproduzido"] is True
+          and itens_pend[1]["reproduzido"] is False, itens_pend)
+
+    dados_save = {"servicos": [{"id": 1, "itens": [
+        {"id": "10", "reproduzido": False},
+    ]}]}
+    ns_save = _ns_sincronizacao(
+        {"servicos": [{"id": 1, "itens": [
+            {"id": "10", "reproduzido": True},
+        ]}]}, dados_save)
+    ns_save["_salvar_dados"]()
+    check("salvar a janela preserva a marcação do celular",
+          ns_save["_salvos"]
+          and ns_save["_salvos"][0]["servicos"][0]["itens"][0][
+              "reproduzido"] is True, ns_save["_salvos"])
 
     # ── 11) Tick da contagem só pesa com player tocando ──
     ns11 = _ns_tick(tocando=False)

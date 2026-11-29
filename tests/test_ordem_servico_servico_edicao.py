@@ -83,6 +83,7 @@ def _ns_renomear(dados, renomear, var, selecionado, salvar_ok=True):
             ("botao", ativo)),
         "_restaurar_rotulo_servico": lambda: chamadas.append("rotulo"),
         "_salvar_servicos_json": _salvar,
+        "_salvar_dados": lambda: _salvar(dados),
         "_carregar_servicos": lambda: chamadas.append("carregar"),
         "_on_servico_select": lambda: chamadas.append("select"),
         "tkinter": types.SimpleNamespace(messagebox=msg),
@@ -130,6 +131,8 @@ def _ns_excluir(dados, servico, selecionado, salvar_ok=True, resposta=True):
         "janela": object(),
         "_salvar_servicos_json": lambda _dados: (chamadas.append("salvar")
                                                  or salvar_ok),
+        "_salvar_dados": lambda: (chamadas.append("salvar")
+                                  or salvar_ok),
         "_ordenar_servicos": lambda: sorted(
             dados["servicos"], key=lambda s: s.get("id") or 0, reverse=True),
         "_SERVICO_PROXIMO_ITEM": proximo,
