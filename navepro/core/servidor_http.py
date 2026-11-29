@@ -81,17 +81,64 @@ class _RespostaArquivo:
     """Resposta HTTP cujo corpo é um arquivo, enviado em blocos.
 
     Evita ler o arquivo inteiro na memória (vídeos grandes) e permite que
-    `_handle_connection` faça o streaming direto para o socket.
+    `_handle_connection` faça o streaming direto para o socket. Também
+    suporta `Range` (206) para o visor do controle remoto, que reproduz a
+    mídia atual num `<video>` do celular; downloads completos continuam
+    idênticos (200 + Content-Disposition attachment).
     """
 
-    __slots__ = ("caminho", "mime", "nome", "tamanho")
+    __slots__ = ("caminho", "mime", "nome", "tamanho",
+                 "inicio", "fim", "parcial", "inline")
 
     def __init__(self, caminho: str, mime: str, nome: str,
-                 tamanho: int) -> None:
+                 tamanho: int, inicio: int = 0, fim: int | None = None,
+                 parcial: bool = False, inline: bool = False) -> None:
         self.caminho = caminho
         self.mime = mime
         self.nome = nome
         self.tamanho = tamanho
+        self.inicio = max(0, int(inicio or 0))
+        self.fim = (tamanho if fim is None
+                    else min(tamanho, max(self.inicio, int(fim))))
+        self.parcial = bool(parcial)
+        self.inline = bool(inline)
+
+
+def _resolver_range(cabecalho: str, tamanho: int) -> tuple[int, int, bool]:
+    """Interpreta o header `Range` de um `<video>`/`<audio>`.
+
+    Devolve `(inicio, fim_exclusivo, parcial)`. Faixas inválidas ou
+    múltiplas (só a primeira é considerada) caem no arquivo completo, que
+    é sempre aceito pelos navegadores — 416 quebraria a prévia.
+    """
+    if not cabecalho or tamanho <= 0:
+        return 0, tamanho, False
+    texto = cabecalho.strip()
+    if not texto.lower().startswith('bytes='):
+        return 0, tamanho, False
+    faixa = texto[6:].split(',', 1)[0].strip()
+    if '-' not in faixa:
+        return 0, tamanho, False
+    inicio_txt, fim_txt = faixa.split('-', 1)
+    try:
+        if inicio_txt:
+            inicio = int(inicio_txt)
+            fim = int(fim_txt) + 1 if fim_txt else tamanho
+        else:
+            # Sufixo (`bytes=-500`): últimos N bytes.
+            n = int(fim_txt)
+            if n <= 0:
+                return 0, tamanho, False
+            inicio = max(0, tamanho - n)
+            fim = tamanho
+    except ValueError:
+        return 0, tamanho, False
+    if inicio < 0 or inicio >= tamanho:
+        return 0, tamanho, False
+    fim = min(fim, tamanho)
+    if fim <= inicio:
+        return 0, tamanho, False
+    return inicio, fim, True
 
 
 def _host_local(host: str) -> bool:
@@ -382,23 +429,42 @@ class ServidorAsyncHTTP:
             nome = resposta.nome or "arquivo"
             for ruim in ('"', '\\', '\r', '\n'):
                 nome = nome.replace(ruim, '_')
+            inicio = resposta.inicio
+            comprimento = max(0, resposta.fim - inicio)
+            if resposta.parcial:
+                status = "206 Partial Content"
+                faixa = (f"Content-Range: bytes {inicio}-"
+                         f"{resposta.fim - 1}/{resposta.tamanho}\r\n")
+            else:
+                status = "200 OK"
+                faixa = ""
+            disposicao = "inline" if resposta.inline else "attachment"
             header = (
-                "HTTP/1.1 200 OK\r\n"
+                f"HTTP/1.1 {status}\r\n"
                 f"Content-Type: {resposta.mime}\r\n"
-                f"Content-Disposition: attachment; "
+                f"Content-Disposition: {disposicao}; "
                 f"filename=\"{nome}\"\r\n"
-                f"Content-Length: {resposta.tamanho}\r\n"
+                f"Content-Length: {comprimento}\r\n"
+                "Accept-Ranges: bytes\r\n"
+                f"{faixa}"
                 "Connection: close\r\n"
                 "\r\n"
             ).encode()
             writer.write(header)
             await writer.drain()
-            while True:
-                bloco = await asyncio.to_thread(arquivo.read, _BLOCO_DOWNLOAD)
+            try:
+                arquivo.seek(inicio)
+            except OSError:
+                pass
+            restante = comprimento
+            while restante > 0:
+                bloco = await asyncio.to_thread(
+                    arquivo.read, min(_BLOCO_DOWNLOAD, restante))
                 if not bloco:
                     break
                 writer.write(bloco)
                 await writer.drain()
+                restante -= len(bloco)
 
     def _midia_local(self, headers: dict, peer_ip: str) -> bool:
         """True se a requisição da API de mídia vem mesmo do computador local.
@@ -524,6 +590,13 @@ class ServidorAsyncHTTP:
             if bloqueio is not None:
                 return bloqueio
             try:
+                if path == '/api/remoto/midia_stream':
+                    # Visor do controle remoto: transmite a mídia que está
+                    # tocando no computador. O caminho NUNCA vem do celular
+                    # (ver `_remoto_midia_stream_info` no app), só o token
+                    # autentica. `Range` é necessário para o <video> buscar
+                    # trechos e o Safari/iOS aceitar o arquivo.
+                    return await self._handle_remoto_stream(headers)
                 if path == '/api/remoto/youtube_info':
                     url = _normalizar_url_youtube(
                         str(params.get('url') or ''))
@@ -619,6 +692,46 @@ class ServidorAsyncHTTP:
             return self._responder_json_bytes(self._remoto(acao, dados))
         except Exception as e:
             return self._responder_erro_bytes(str(e) or "Falha na ação", 400)
+
+    async def _handle_remoto_stream(self, headers: dict) -> bytes | _RespostaArquivo:
+        """Serve a mídia que está tocando no computador para o visor do celular.
+
+        O caminho é resolvido pelo próprio aplicativo (ação
+        `midia_stream_info`), nunca por um parâmetro do cliente: o token já
+        foi validado em `_handle_get`. Suporta `Range` para o `<video>`
+        pular/retomar sem baixar o arquivo inteiro a cada pedido.
+        """
+        try:
+            info = await asyncio.to_thread(
+                self._remoto, 'midia_stream_info', {})
+        except Exception as e:
+            return self._responder_erro_bytes(
+                str(e) or "Falha ao localizar a mídia", 500)
+        if not isinstance(info, dict) or not info.get('ok'):
+            erro = (info or {}).get('erro') if isinstance(info, dict) else ''
+            return self._responder_erro_bytes(
+                erro or "Nenhuma mídia em reprodução", 404)
+        caminho = str(info.get('caminho') or '')
+        if not caminho or not os.path.isfile(caminho):
+            return self._responder_erro_bytes(
+                "Arquivo da mídia não encontrado", 404)
+        try:
+            tamanho = os.path.getsize(caminho)
+        except OSError:
+            return self._responder_erro_bytes("Erro ao ler arquivo", 500)
+        mime, _ = mimetypes.guess_type(caminho)
+        inicio, fim, parcial = _resolver_range(
+            headers.get('range', ''), tamanho)
+        return _RespostaArquivo(
+            caminho,
+            mime or 'application/octet-stream',
+            os.path.basename(caminho),
+            tamanho,
+            inicio=inicio,
+            fim=fim,
+            parcial=parcial,
+            inline=True,
+        )
 
     def _handle_get_midia_bytes(self, params: dict) -> bytes:
         """Busca mídias (igual ao handler anterior, retorna bytes)."""

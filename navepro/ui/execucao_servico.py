@@ -169,6 +169,7 @@ class ExecucaoServicoMixin:
         # vídeo/áudio do acervo (tabela midia); 3ª a mídia (vídeo/áudio)
         # anexada a um anúncio.
         caminho_media = None
+        caminho = None
         _caminho_direto = (item.get('caminho_arquivo') or '').strip()
         if _url_youtube:
             try:
@@ -383,4 +384,8 @@ class ExecucaoServicoMixin:
         _SERVICO_PROXIMO_ITEM[chave] = prox + 1
         return {'ok': True, 'indice': prox, 'id': item.get('id'),
                 'anterior_reproduzido_id': anterior_id,
-                'titulo': titulo_item}
+                'titulo': titulo_item, 'tipo': tipo,
+                # Caminho resolvido (arquivo local ou YouTube já baixado).
+                # Usado pelo controle remoto para o visor do celular; o
+                # servidor remove esta chave antes de responder ao cliente.
+                'caminho_media': caminho}

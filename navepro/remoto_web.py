@@ -22,6 +22,7 @@ A API usada (tudo com o header `X-Token`):
   POST /api/remoto/hino        → {id}
   POST /api/remoto/biblia      → {q, versao} ou {versao, livro, cap, vers}
   POST /api/remoto/midia       → {id}   (executa áudio/vídeo no telão)
+  GET  /api/remoto/midia_stream → transmite a mídia atual (visor do celular)
   POST /api/remoto/player      → {acao: play_pause|parar} (pausa/continua/para)
   POST /api/remoto/anuncio     → {id}
   POST /api/remoto/servico     → {id, item?}
@@ -267,6 +268,45 @@ _REMOTO_CSS = """
   #btn_add_item {
     padding-left: 18px; padding-right: 18px; white-space: nowrap;
   }
+  /* Visor de mídia: painel que sobe pela metade inferior da tela quando o
+     operador executa um vídeo/música. Fica sobre o conteúdo (não desloca a
+     página) e tem o visor integrado aos controles de Play/Pause e Parar. */
+  #midia_painel {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 50vh;
+    background: #0b0f14; border-top: 1px solid #30363d;
+    border-radius: 16px 16px 0 0; box-shadow: 0 -10px 34px rgba(0,0,0,.65);
+    z-index: 15; display: none; flex-direction: column;
+    padding: 8px 12px 12px;
+  }
+  #midia_painel.aberto { display: flex; }
+  .mp-topo {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; flex: 0 0 auto;
+  }
+  .mp-titulo {
+    flex: 1; min-width: 0; font-size: 14px; font-weight: 700;
+    color: #f0c040; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mp-fechar {
+    flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 50%;
+    background: #21262d; color: #c9d1d9; font-size: 15px; cursor: pointer;
+  }
+  .mp-visor {
+    position: relative; flex: 1 1 auto; min-height: 0; margin: 8px 0;
+    background: #000; border-radius: 10px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .mp-visor video { width: 100%; height: 100%; object-fit: contain;
+                    background: #000; }
+  .mp-visor canvas { width: 100%; height: 100%; display: block; }
+  .mp-aviso {
+    position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; padding: 14px; text-align: center;
+    color: #8b949e; font-size: 14px; background: rgba(0,0,0,.55);
+  }
+  .mp-controles { display: flex; gap: 8px; flex: 0 0 auto; }
+  .mp-controles .btn { padding: 12px 0; }
   #toast {
     position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: #da3633; color: #fff; padding: 11px 18px; border-radius: 8px;
@@ -402,7 +442,11 @@ function buscarMidia() {
       btn.textContent = '\u25B6 Executar';
       btn.onclick = function() {
         apiPost('/api/remoto/midia', {id: m.id}).then(function(j) {
-          if (j.ok) aviso('Executando: ' + m.nome, '#238636');
+          if (j.ok) {
+            aviso('Executando: ' + m.nome, '#238636');
+            var tipo = String(j.midia || j.tipo || m.tipo || '').toLowerCase();
+            abrirPainelMidia(tipo, m.nome);
+          }
           atualizarEstado();
         });
       };
@@ -415,12 +459,161 @@ document.getElementById('midia_busca').addEventListener('keydown', function(e) {
   if (e.key === 'Enter') buscarMidia();
 });
 
-// ── Reprodução (pausa/continua e para a mídia no telão) ──
+// ── Visor de mídia (painel inferior) ──
+// Ao executar um vídeo/música, sobe um painel na metade inferior da tela
+// com Play/Pause, Parar e um visor: o vídeo em reprodução (streaming do
+// próprio computador, mudo para não ecoar o telão) ou uma animação de
+// música. Fecha no Parar, no ✕ ou quando a mídia termina no computador.
+var PAINEL_MIDIA = {aberto: false, tipo: '', animId: null, tocou: false};
+
+function painelMidiaEl(id) { return document.getElementById(id); }
+
+function abrirPainelMidia(tipo, titulo) {
+  tipo = String(tipo || '').toLowerCase();
+  if (tipo !== 'video' && tipo !== 'audio') return;
+  PAINEL_MIDIA.aberto = true;
+  PAINEL_MIDIA.tipo = tipo;
+  PAINEL_MIDIA.tocou = false;
+  var painel = painelMidiaEl('midia_painel');
+  painel.classList.add('aberto');
+  painelMidiaEl('midia_painel_titulo').textContent =
+    titulo || (tipo === 'video' ? 'V\u00eddeo' : 'M\u00fasica');
+  var aviso = painelMidiaEl('midia_visor_aviso');
+  aviso.style.display = 'none';
+  var video = painelMidiaEl('midia_video');
+  var canvas = painelMidiaEl('midia_animacao');
+  pararAnimacaoMidia();
+  if (tipo === 'video') {
+    canvas.style.display = 'none';
+    video.style.display = 'block';
+    video.muted = true;
+    video.onerror = function() {
+      aviso.textContent =
+        'Pr\u00e9via do v\u00eddeo indispon\u00edvel neste aparelho.';
+      aviso.style.display = 'flex';
+    };
+    video.src = rota('/api/remoto/midia_stream') + '&_=' + Date.now();
+    video.load();
+    var p = video.play();
+    if (p && p.catch) p.catch(function() {});
+  } else {
+    video.pause();
+    video.onerror = null;
+    video.removeAttribute('src');
+    video.load();
+    video.style.display = 'none';
+    canvas.style.display = 'block';
+    iniciarAnimacaoMidia();
+  }
+}
+
+function fecharPainelMidia() {
+  PAINEL_MIDIA.aberto = false;
+  PAINEL_MIDIA.tipo = '';
+  PAINEL_MIDIA.tocou = false;
+  var painel = painelMidiaEl('midia_painel');
+  if (painel) painel.classList.remove('aberto');
+  pararAnimacaoMidia();
+  var video = painelMidiaEl('midia_video');
+  if (video) {
+    video.pause();
+    video.onerror = null;
+    video.removeAttribute('src');
+    try { video.load(); } catch (e) {}
+  }
+}
+
+function sincronizarPainelMidia(j) {
+  if (!PAINEL_MIDIA.aberto || !j || !j.midia) return;
+  if (j.midia.tocando) PAINEL_MIDIA.tocou = true;
+  var video = painelMidiaEl('midia_video');
+  if (PAINEL_MIDIA.tipo === 'video' && video
+      && video.style.display !== 'none') {
+    if (j.midia.pausado && !video.paused) video.pause();
+    else if (j.midia.tocando && !j.midia.pausado && video.paused) {
+      var p = video.play();
+      if (p && p.catch) p.catch(function() {});
+    }
+  }
+  // A mídia terminou no computador: some com o visor.
+  if (PAINEL_MIDIA.tocou && !j.midia.tocando && !j.midia.pausado) {
+    fecharPainelMidia();
+  }
+}
+
+function redimensionarCanvasMidia() {
+  var canvas = painelMidiaEl('midia_animacao');
+  if (!canvas) return;
+  var r = canvas.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.round(r.width));
+  canvas.height = Math.max(1, Math.round(r.height));
+}
+
+function pararAnimacaoMidia() {
+  if (PAINEL_MIDIA.animId) {
+    cancelAnimationFrame(PAINEL_MIDIA.animId);
+    PAINEL_MIDIA.animId = null;
+  }
+}
+
+function iniciarAnimacaoMidia() {
+  var canvas = painelMidiaEl('midia_animacao');
+  if (!canvas || !canvas.getContext) return;
+  var ctx = canvas.getContext('2d');
+  redimensionarCanvasMidia();
+  var barras = [];
+  for (var i = 0; i < 28; i++) barras.push(0.15 + Math.random() * 0.6);
+  function desenhar() {
+    var w = canvas.width, h = canvas.height;
+    var grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#0d1117');
+    grad.addColorStop(1, '#161b22');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    var n = barras.length;
+    var bw = w / n;
+    for (var i = 0; i < n; i++) {
+      barras[i] += (Math.random() - 0.5) * 0.28;
+      barras[i] = Math.max(0.08, Math.min(1, barras[i]));
+      var bh = barras[i] * (h * 0.76);
+      var x = i * bw + bw * 0.18;
+      var y = (h - bh) / 2;
+      var g2 = ctx.createLinearGradient(0, y, 0, y + bh);
+      g2.addColorStop(0, '#f0c040');
+      g2.addColorStop(1, '#6e40c9');
+      ctx.fillStyle = g2;
+      ctx.fillRect(x, y, bw * 0.64, bh);
+    }
+    PAINEL_MIDIA.animId = requestAnimationFrame(desenhar);
+  }
+  desenhar();
+}
+
+window.addEventListener('resize', function() {
+  if (PAINEL_MIDIA.aberto && PAINEL_MIDIA.tipo === 'audio') {
+    redimensionarCanvasMidia();
+  }
+});
+
 function controlePlayer(acao) {
   apiPost('/api/remoto/player', {acao: acao}).then(function(j) {
     if (j && j.ok) {
-      if (acao === 'parar') aviso('M\u00fasica/v\u00eddeo parado', '#238636');
-      else aviso(j.pausado ? 'Pausado' : 'Reproduzindo', '#238636');
+      if (acao === 'parar') {
+        aviso('M\u00fasica/v\u00eddeo parado', '#238636');
+        fecharPainelMidia();
+      } else {
+        aviso(j.pausado ? 'Pausado' : 'Reproduzindo', '#238636');
+        if (PAINEL_MIDIA.aberto && PAINEL_MIDIA.tipo === 'video') {
+          var video = painelMidiaEl('midia_video');
+          if (video) {
+            if (j.pausado) video.pause();
+            else {
+              var p = video.play();
+              if (p && p.catch) p.catch(function() {});
+            }
+          }
+        }
+      }
     }
     atualizarEstado();
   });
@@ -1326,6 +1519,9 @@ function executarServico(id, itemId, nome) {
           (j.indice + 1) + '. ' + (j.titulo || 'Item em execu\u00e7\u00e3o');
       }
       aviso('Item ' + (j.indice + 1) + ' em execu\u00e7\u00e3o', '#238636');
+      if (j.midia === 'video' || j.midia === 'audio') {
+        abrirPainelMidia(j.midia, j.titulo || nome);
+      }
       if (SERVICO_SEL && String(SERVICO_SEL.id) === String(id)) {
         carregarItensServico();
       }
@@ -2021,6 +2217,7 @@ function atualizarEstado() {
     document.getElementById('tam_imagem').textContent =
       'imagem ' + (Number(t.imagem_escala) || 1).toFixed(2) + '×';
     mostrarMedidor(j.medidor);
+    sincronizarPainelMidia(j);
     var mt = document.getElementById('med_tela');
     mt.textContent = (j.medidor.cronometro.rodando ? 'cronômetro ' + j.medidor.cronometro.tempo : '') +
       (j.medidor.contagem.rodando ? ' contagem ' + fmtContagem(j.medidor.contagem.restante) : '');
@@ -2477,6 +2674,25 @@ PAGINA = """<!DOCTYPE html>
     <div id="sorteio_sorteados" class="vazio">ningu&eacute;m</div>
   </div>
 </section>
+
+<div id="midia_painel">
+  <div class="mp-topo">
+    <span class="mp-titulo" id="midia_painel_titulo">M&iacute;dia</span>
+    <button class="mp-fechar" id="midia_painel_fechar"
+            onclick="fecharPainelMidia()" title="Fechar">&#10005;</button>
+  </div>
+  <div class="mp-visor">
+    <video id="midia_video" playsinline muted></video>
+    <canvas id="midia_animacao" style="display:none"></canvas>
+    <div class="mp-aviso" id="midia_visor_aviso" style="display:none"></div>
+  </div>
+  <div class="mp-controles">
+    <button class="btn" id="midia_painel_play"
+            onclick="controlePlayer('play_pause')">&#9199; Play/Pause</button>
+    <button class="btn vermelho" id="midia_painel_parar"
+            onclick="controlePlayer('parar')">&#9209; Parar</button>
+  </div>
+</div>
 
 <div id="toast"></div>
 

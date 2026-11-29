@@ -52,7 +52,7 @@ from navepro.core.slides import (
     _montar_slides_letra,
     _previa_slide,
 )
-from navepro.core.textos import _numero_do_titulo
+from navepro.core.textos import _numero_do_titulo, detectar_tipo_arquivo
 from navepro.core.widgets_arredondados import TkArredondado
 from navepro.core.youtube import _eh_url_youtube, _normalizar_url_youtube
 from navepro.ui.apoio import _menu_contexto_campo
@@ -343,6 +343,7 @@ class ControleRemotoMixin:
                 'servico_itens': lambda d: self._remoto_servico_itens(d),
                 'relogio_estado': lambda d: self._remoto_relogio_estado(),
                 'sorteio_estado': lambda d: self._remoto_sorteio_estado(),
+                'midia_stream_info': lambda d: self._remoto_midia_stream_info(),
                 # ── Ações (POST) ──
                 'slide': lambda d: self._remoto_slide(str(d.get('acao') or '')),
                 'tamanho': lambda d: self._remoto_tamanho(d),
@@ -937,8 +938,26 @@ class ControleRemotoMixin:
         self.arquivo_atual = caminho
         self.player.carregar_playlist([caminho])
         self.player.tocar_indice(0)
+        tipo = detectar_tipo_arquivo(caminho) or (rows[0].get('tipo') or '')
+        # Guarda o caminho para o visor do celular (`midia_stream_info`):
+        # o cliente nunca informa caminho de arquivo, só o token.
+        self._remoto_midia_stream = {'caminho': caminho, 'tipo': tipo}
         return {'ok': True, 'arquivo': os.path.basename(caminho),
-                'tipo': rows[0].get('tipo') or ''}
+                'tipo': rows[0].get('tipo') or '',
+                'midia': tipo if tipo in ('video', 'audio') else ''}
+    def _remoto_midia_stream_info(self) -> dict:
+        """Caminho da mídia que está tocando (para o visor do celular).
+
+        Só devolve caminhos que o próprio app registrou ao executar uma
+        mídia; não aceita caminho vindo da requisição (evita ler arquivos
+        arbitrários do computador pela rede).
+        """
+        info = getattr(self, '_remoto_midia_stream', None) or {}
+        caminho = str(info.get('caminho') or '')
+        if not caminho or not os.path.isfile(caminho):
+            return {'ok': False, 'erro': 'Nenhuma mídia em reprodução.'}
+        return {'ok': True, 'caminho': caminho,
+                'tipo': str(info.get('tipo') or '')}
     def _remoto_controle_player(self, dados: dict) -> dict:
         """Pausa/continua ou para a mídia em reprodução (controle remoto).
 
@@ -998,8 +1017,23 @@ class ControleRemotoMixin:
         self.player._garantir_telao()
         # A marcação é feita pelo próprio executar_proximo_item_servico:
         # no fim da mídia ou quando o próximo item começa.
-        return self.executar_proximo_item_servico(
+        resultado = self.executar_proximo_item_servico(
             serv, escolhido=escolhido, marcar_reproduzido=marcar)
+        # O caminho resolvido só interessa ao servidor (visor do celular);
+        # não devolve caminho de arquivo na resposta JSON ao cliente.
+        caminho = None
+        if isinstance(resultado, dict):
+            caminho = resultado.pop('caminho_media', None)
+        midia_tipo = detectar_tipo_arquivo(caminho) if caminho else None
+        if isinstance(resultado, dict):
+            if resultado.get('ok') and midia_tipo in ('video', 'audio'):
+                self._remoto_midia_stream = {'caminho': caminho,
+                                             'tipo': midia_tipo}
+                resultado['midia'] = midia_tipo
+            else:
+                self._remoto_midia_stream = None
+                resultado['midia'] = ''
+        return resultado
     def _remoto_servico_auto(self, dados: dict) -> dict:
         """Liga/desliga a marcação automática de itens reproduzidos."""
         ativo = bool(dados.get('ativo'))
