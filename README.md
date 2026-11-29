@@ -555,6 +555,21 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ## 📜 Histórico recente
 
+### 2.4.7
+
+- **Controle remoto — prévia de vídeo/música**: ao executar uma mídia pelo
+  celular, o painel inferior mostra o vídeo em reprodução (mudo para não
+  ecoar o telão) ou uma animação para música, com Play/Pause e Parar.
+- **Controle remoto — sincronização da prévia**: o visor acompanha a posição
+  real do computador e corrige pequenos desvios, sem ficar atrasado ao abrir
+  no meio do vídeo.
+- **Controle remoto — confirmação ao executar**: o botão **▶ Executar** de um
+  item da Ordem de Projeção agora pede confirmação antes de projetar, evitando
+  toques acidentais.
+- **Ordem de Projeção — marcações em sincronia**: itens marcados como
+  reproduzidos são atualizados automaticamente entre o computador e o
+  celular, nos dois sentidos.
+
 ### 2.4.6
 
 - **Apresentações — foco após vídeo**: ao terminar um vídeo (ou áudio)

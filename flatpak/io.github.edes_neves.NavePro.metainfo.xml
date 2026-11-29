@@ -35,6 +35,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.4.7" date="2026-11-29">
+      <description>
+        <ul>
+          <li>Controle remoto: painel inferior com prévia do vídeo em reprodução (mudo) ou animação para música, com Play/Pause e Parar</li>
+          <li>Prévia do vídeo acompanha a posição real do computador e corrige pequenos desvios de sincronia</li>
+          <li>Executar um item da Ordem de Projeção pelo celular agora pede confirmação, evitando toques acidentais</li>
+          <li>Itens marcados como reproduzidos ficam em sincronia entre o computador e o celular, nos dois sentidos</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.4.6" date="2026-11-26">
       <description>
         <ul>
