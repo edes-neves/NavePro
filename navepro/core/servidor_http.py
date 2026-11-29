@@ -393,6 +393,11 @@ class ServidorAsyncHTTP:
                 else:
                     writer.write(response)
                     await writer.drain()
+            except ConnectionError as e:
+                # O <video> do controle remoto fecha/pula a conexão ao
+                # buscar outro trecho (Range), ao pausar ou ao fechar o
+                # painel. Não é erro do servidor: não polui o log.
+                log.debug("Conexão interrompida pelo cliente: %s", e)
             except Exception as e:
                 log.exception(f"Erro ao processar requisição: {e}")
                 error_response = (

@@ -149,6 +149,9 @@ def _rodar() -> int:
     fonte_conn = _fonte_metodo("_handle_connection")
     checar("_handle_connection limita conexões simultâneas",
            "_MAX_CONEXOES" in fonte_conn and "_conexoes" in fonte_conn)
+    checar("cliente que fecha o vídeo não gera ERROR no log",
+           "except ConnectionError" in fonte_conn
+           and "log.debug" in fonte_conn)
 
     # ── Content-Length inválido é tratado como 0 ────────────────────
     req = _executar(ler, servidor, _requisicao(

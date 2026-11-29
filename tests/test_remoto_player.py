@@ -52,6 +52,13 @@ class AppFake:
         self.player.is_paused = False
 
 
+class PlayerFadeFake(PlayerFake):
+    """Simula o fade-out: o pause só vale depois que o fade termina."""
+
+    def play_pause(self):
+        self.chamadas.append('play_pause')
+
+
 def checar(nome, cond):
     if not cond:
         raise AssertionError("FALHOU: " + nome)
@@ -78,6 +85,11 @@ app2 = AppFake(p2)
 r = controle(app2, {'acao': 'play_pause'})
 checar("play_pause sem mídia devolve erro", r['ok'] is False and not p2.chamadas)
 checar("erro sem mídia não chama parar", not app2.parou)
+
+p3 = PlayerFadeFake()
+r = controle(AppFake(p3), {'acao': 'play_pause'})
+checar("pausa com fade já responde pausado ao celular",
+       r['ok'] and r['pausado'] is True)
 
 r = controle(AppFake(PlayerFake()), {'acao': 'nao_existe'})
 checar("ação inválida devolve erro", r['ok'] is False)

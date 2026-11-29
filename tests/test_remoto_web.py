@@ -118,6 +118,14 @@ check("aba Serviço permite manter vídeos do YouTube",
 check("rota de manter vídeos existe na página e no servidor",
       "/api/remoto/servico_manter_videos" in PAGINA)
 
+# ── 4d. Executar item exige confirmação ──────────────────────────────
+check("o botão Executar do item pede confirmação",
+      "function confirmarExecucao" in JS
+      and "if (!confirmarExecucao(it.titulo)) return;" in JS
+      and "executarServico(servId, it.id, servNome);" in JS)
+check("a confirmação mostra o título do item",
+      "'Executar o item \"'" in JS and "nome + '\"?'" in JS)
+
 # ── 5. Botões "Buscar": lupa e texto cabem dentro do botão ───────────
 _botoes_busca = re.findall(
     r'<button class="([^"]*)"[^>]*>\s*&#128269;\s*Buscar</button>', PAGINA)

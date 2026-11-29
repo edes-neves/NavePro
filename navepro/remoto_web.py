@@ -464,9 +464,77 @@ document.getElementById('midia_busca').addEventListener('keydown', function(e) {
 // com Play/Pause, Parar e um visor: o vídeo em reprodução (streaming do
 // próprio computador, mudo para não ecoar o telão) ou uma animação de
 // música. Fecha no Parar, no ✕ ou quando a mídia termina no computador.
-var PAINEL_MIDIA = {aberto: false, tipo: '', animId: null, tocou: false};
+var PAINEL_MIDIA = {
+  aberto: false, tipo: '', animId: null, tocou: false,
+  posicao: 0, duracao: null, pausado: false, tocando: false,
+  recebidoEm: null, posicaoPendente: null, syncTimer: null
+};
 
 function painelMidiaEl(id) { return document.getElementById(id); }
+
+function _tempoMidia(valor) {
+  var n = Number(valor);
+  return isFinite(n) && n >= 0 ? n : null;
+}
+
+// Posição provável do vídeo no PC agora: parte da última posição conhecida
+// e soma o tempo decorrido desde a resposta do /api/remoto/estado. Sem isso,
+// o celular mirava numa posição já "velha" e ficava atrasado após carregar.
+function _posicaoEsperadaMidia() {
+  if (PAINEL_MIDIA.recebidoEm === null) return null;
+  var pos = PAINEL_MIDIA.posicao;
+  if (PAINEL_MIDIA.tocando && !PAINEL_MIDIA.pausado) {
+    pos += Math.max(0, (performance.now() - PAINEL_MIDIA.recebidoEm) / 1000);
+  }
+  return pos;
+}
+
+function _alinharVideoMidia(video, alvo) {
+  if (!video || alvo === null) return;
+  if (video.readyState < 1) {
+    PAINEL_MIDIA.posicaoPendente = alvo;
+    return;
+  }
+  PAINEL_MIDIA.posicaoPendente = null;
+  // Pausado exige alinhamento fino. Tocando, o ajuste contínuo de
+  // playbackRate (abaixo) corrige pequenos desvios sem piscar o vídeo.
+  var limite = video.paused ? 0.25 : 1.0;
+  if (!isFinite(video.currentTime)
+      || Math.abs(video.currentTime - alvo) > limite) {
+    try { video.currentTime = alvo; } catch (e) {}
+  }
+}
+
+// Corrige o desvio sem buscar o vídeo o tempo todo: acelera um pouco
+// quando o celular está atrás e desacelera quando está adiantado. A
+// diferença de velocidade é imperceptível no visor mudo e evita o
+// "atrasado/adiantado" permanente causado pela latência do streaming.
+function ajustarSincroniaMidia() {
+  if (!PAINEL_MIDIA.aberto || PAINEL_MIDIA.tipo !== 'video') return;
+  var video = painelMidiaEl('midia_video');
+  if (!video || video.style.display === 'none'
+      || video.readyState < 1 || !isFinite(video.currentTime)) return;
+  var alvo = _posicaoEsperadaMidia();
+  if (alvo === null) return;
+  if (!PAINEL_MIDIA.tocando || PAINEL_MIDIA.pausado) {
+    video.playbackRate = 1;
+    if (Math.abs(video.currentTime - alvo) > 0.25) {
+      try { video.currentTime = alvo; } catch (e) {}
+    }
+    return;
+  }
+  var erro = alvo - video.currentTime;  // > 0: celular atrás do PC
+  if (Math.abs(erro) > 1.2) {
+    try { video.currentTime = alvo; } catch (e) {}
+    video.playbackRate = 1;
+  } else if (erro > 0.12) {
+    video.playbackRate = 1.15;
+  } else if (erro < -0.12) {
+    video.playbackRate = 0.85;
+  } else {
+    video.playbackRate = 1;
+  }
+}
 
 function abrirPainelMidia(tipo, titulo) {
   tipo = String(tipo || '').toLowerCase();
@@ -474,6 +542,16 @@ function abrirPainelMidia(tipo, titulo) {
   PAINEL_MIDIA.aberto = true;
   PAINEL_MIDIA.tipo = tipo;
   PAINEL_MIDIA.tocou = false;
+  PAINEL_MIDIA.posicao = 0;
+  PAINEL_MIDIA.duracao = null;
+  PAINEL_MIDIA.pausado = false;
+  PAINEL_MIDIA.tocando = false;
+  PAINEL_MIDIA.recebidoEm = null;
+  PAINEL_MIDIA.posicaoPendente = null;
+  if (PAINEL_MIDIA.syncTimer) {
+    clearInterval(PAINEL_MIDIA.syncTimer);
+    PAINEL_MIDIA.syncTimer = null;
+  }
   var painel = painelMidiaEl('midia_painel');
   painel.classList.add('aberto');
   painelMidiaEl('midia_painel_titulo').textContent =
@@ -487,10 +565,21 @@ function abrirPainelMidia(tipo, titulo) {
     canvas.style.display = 'none';
     video.style.display = 'block';
     video.muted = true;
+    video.playbackRate = 1;
+    PAINEL_MIDIA.syncTimer = setInterval(ajustarSincroniaMidia, 500);
     video.onerror = function() {
       aviso.textContent =
         'Pr\u00e9via do v\u00eddeo indispon\u00edvel neste aparelho.';
       aviso.style.display = 'flex';
+    };
+    video.onloadedmetadata = function() {
+      // O PC pode já estar no meio do vídeo; pula para a posição
+      // estimada AGORA (não a do último polling) assim que o navegador
+      // conhece a duração do arquivo.
+      var alvo = _posicaoEsperadaMidia();
+      if (alvo === null) alvo = PAINEL_MIDIA.posicaoPendente;
+      if (alvo !== null) _alinharVideoMidia(video, alvo);
+      if (PAINEL_MIDIA.pausado && !video.paused) video.pause();
     };
     video.src = rota('/api/remoto/midia_stream') + '&_=' + Date.now();
     video.load();
@@ -499,6 +588,7 @@ function abrirPainelMidia(tipo, titulo) {
   } else {
     video.pause();
     video.onerror = null;
+    video.onloadedmetadata = null;
     video.removeAttribute('src');
     video.load();
     video.style.display = 'none';
@@ -511,13 +601,21 @@ function fecharPainelMidia() {
   PAINEL_MIDIA.aberto = false;
   PAINEL_MIDIA.tipo = '';
   PAINEL_MIDIA.tocou = false;
+  PAINEL_MIDIA.recebidoEm = null;
+  PAINEL_MIDIA.posicaoPendente = null;
+  if (PAINEL_MIDIA.syncTimer) {
+    clearInterval(PAINEL_MIDIA.syncTimer);
+    PAINEL_MIDIA.syncTimer = null;
+  }
   var painel = painelMidiaEl('midia_painel');
   if (painel) painel.classList.remove('aberto');
   pararAnimacaoMidia();
   var video = painelMidiaEl('midia_video');
   if (video) {
     video.pause();
+    video.playbackRate = 1;
     video.onerror = null;
+    video.onloadedmetadata = null;
     video.removeAttribute('src');
     try { video.load(); } catch (e) {}
   }
@@ -525,6 +623,15 @@ function fecharPainelMidia() {
 
 function sincronizarPainelMidia(j) {
   if (!PAINEL_MIDIA.aberto || !j || !j.midia) return;
+  PAINEL_MIDIA.tocando = !!j.midia.tocando;
+  PAINEL_MIDIA.pausado = !!j.midia.pausado;
+  var alvo = _tempoMidia(j.midia.posicao);
+  if (alvo !== null) {
+    PAINEL_MIDIA.posicao = alvo;
+    PAINEL_MIDIA.recebidoEm = performance.now();
+  }
+  var duracao = _tempoMidia(j.midia.duracao);
+  if (duracao !== null) PAINEL_MIDIA.duracao = duracao;
   if (j.midia.tocando) PAINEL_MIDIA.tocou = true;
   var video = painelMidiaEl('midia_video');
   if (PAINEL_MIDIA.tipo === 'video' && video
@@ -534,6 +641,11 @@ function sincronizarPainelMidia(j) {
       var p = video.play();
       if (p && p.catch) p.catch(function() {});
     }
+    // O celular reproduz o MESMO arquivo, mas o streaming começa do
+    // início: sem reposicionar, ele fica adiantado/atrasado em relação ao
+    // telão (principalmente ao abrir o visor com o vídeo já em curso).
+    var esperado = _posicaoEsperadaMidia();
+    if (esperado !== null) _alinharVideoMidia(video, esperado);
   }
   // A mídia terminou no computador: some com o visor.
   if (PAINEL_MIDIA.tocou && !j.midia.tocando && !j.midia.pausado) {
@@ -1506,6 +1618,13 @@ function fmtDuracao(seg) {
 
 // Caminho único de execução da aba Serviço: o botão geral (sem `itemId`)
 // avança pelo ponteiro do serviço; o botão do item começa naquele item.
+function confirmarExecucao(titulo) {
+  var nome = String(titulo || '').trim();
+  return confirm(nome
+    ? 'Executar o item "' + nome + '"?'
+    : 'Executar este item?');
+}
+
 function executarServico(id, itemId, nome) {
   var dados = {id: id};
   if (itemId !== undefined && itemId !== null) dados.item = itemId;
@@ -1747,6 +1866,8 @@ function carregarItensServico() {
         btnExec.className = 'btn verde btn-exec';
         btnExec.textContent = '\u25B6 Executar';
         btnExec.onclick = function() {
+          // Evita projetar o item errado por toque acidental no celular.
+          if (!confirmarExecucao(it.titulo)) return;
           executarServico(servId, it.id, servNome);
         };
         acoes.appendChild(btnExec);

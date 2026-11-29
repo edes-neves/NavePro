@@ -577,12 +577,30 @@ class ControleRemotoMixin:
         info_telao['tamanho'] = self._tamanho_projecao()
         pl = list(getattr(self.player, 'playlist', None) or [])
         idx_m = int(getattr(self.player, 'index', 0) or 0)
+        posicao = 0.0
+        try:
+            obter_tempo = getattr(self.player, 'obter_tempo_decorrido', None)
+            if callable(obter_tempo):
+                posicao = float(obter_tempo() or 0.0)
+        except Exception:
+            posicao = 0.0
+        try:
+            duracao = getattr(self.player, 'duracao_total', None)
+            duracao = float(duracao) if duracao is not None else None
+        except (TypeError, ValueError):
+            duracao = None
         info_midia = {
             'arquivo': os.path.basename(self.arquivo_atual)
             if self.arquivo_atual else '',
             'indice': idx_m, 'total': len(pl),
             'tocando': bool(getattr(self.player, 'is_playing', False)),
             'pausado': bool(getattr(self.player, 'is_paused', False)),
+            # Posição/duração reais no computador: o visor do celular usa
+            # isso para alinhar o <video> com a reprodução do telão (o
+            # streaming começa no byte 0, então sem isso o celular ficaria
+            # atrasado em relação ao PC).
+            'posicao': max(0.0, posicao),
+            'duracao': duracao if (duracao and duracao > 0) else None,
         }
         return {'ok': True, 'versao': APP_VERSION,
                 'telao': info_telao, 'midia': info_midia,
@@ -970,9 +988,16 @@ class ControleRemotoMixin:
         if acao in ('play_pause', 'playpause', 'pause', 'pausar', 'continuar'):
             if player is None or not player.is_playing:
                 return {'ok': False, 'erro': 'Nenhuma mídia em reprodução.'}
+            pausando = not player.is_paused
             player.play_pause()
+            pausado = bool(player.is_paused)
+            # Pausar usa fade-out: o estado interno só vira "pausado" quando
+            # o fade termina. Para o visor do celular reagir na hora (sem
+            # esperar o próximo polling), já respondemos o estado pretendido.
+            if pausando and not pausado:
+                pausado = True
             return {'ok': True, 'tocando': bool(player.is_playing),
-                    'pausado': bool(player.is_paused)}
+                    'pausado': pausado}
         if acao in ('parar', 'stop'):
             self.parar()
             return {'ok': True, 'tocando': False, 'pausado': False}

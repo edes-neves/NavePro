@@ -29,6 +29,9 @@ JS = _NS["_REMOTO_JS"]
 _SRV = open(os.path.join(RAIZ, "navepro", "core", "servidor_http.py"),
             encoding="utf-8").read()
 _TREE = ast.parse(_SRV)
+_UI_SRC = open(os.path.join(RAIZ, "navepro", "ui", "remoto.py"),
+               encoding="utf-8").read()
+_UI_TREE = ast.parse(_UI_SRC)
 
 falhas = 0
 
@@ -45,6 +48,16 @@ def _fonte_modulo(nome: str) -> str:
         if isinstance(no, ast.FunctionDef) and no.name == nome:
             return ast.get_source_segment(_SRV, no)
     raise AssertionError(f"função {nome} não encontrada em servidor_http.py")
+
+
+def _fonte_ui(nome: str) -> str:
+    for no in _UI_TREE.body:
+        if isinstance(no, ast.ClassDef):
+            for filho in no.body:
+                if (isinstance(filho, ast.FunctionDef)
+                        and filho.name == nome):
+                    return ast.get_source_segment(_UI_SRC, filho)
+    raise AssertionError(f"função {nome} não encontrada em ui/remoto.py")
 
 
 # ── 1. Painel e visor na página ──────────────────────────────────────
@@ -78,6 +91,59 @@ checar("o estado do computador sincroniza pausa/fim do visor",
 checar("Parar fecha o visor", "fecharPainelMidia()" in JS
       and "controlePlayer('parar')" in PAGINA)
 
+# ── 2.1. Sincronia do vídeo com o PC ────────────────────────────────
+checar("o visor alinha o vídeo à posição do computador",
+      "video.currentTime" in JS and "_alinharVideoMidia" in JS
+      and "posicaoPendente" in JS)
+checar("a posição é estimada desde a resposta do estado",
+      "_posicaoEsperadaMidia" in JS and "recebidoEm" in JS
+      and "performance.now()" in JS)
+checar("desvio pequeno é corrigido pela velocidade do vídeo",
+      "ajustarSincroniaMidia" in JS and "playbackRate" in JS
+      and "setInterval(ajustarSincroniaMidia, 500)" in JS)
+checar("o estado do PC informa posição e duração da mídia",
+      "'posicao'" in _UI_SRC and "'duracao'" in _UI_SRC
+      and "obter_tempo_decorrido" in _UI_SRC)
+
+_ns_estado: dict = {
+    "APP_VERSION": "0", "os": os,
+    "_previa_slide": lambda slide: "",
+    "_SERVICO_PROXIMO_ITEM": {},
+}
+exec(compile(_fonte_ui("_remoto_estado"), "<_remoto_estado>", "exec"),
+     _ns_estado)  # noqa: S102
+_estado = _ns_estado["_remoto_estado"]
+
+
+class _PlayerEstado:
+    telao = None
+    playlist = ["/tmp/video.mp4"]
+    index = 0
+    is_playing = True
+    is_paused = False
+    duracao_total = 125.5
+
+    def obter_tempo_decorrido(self):
+        return 42.25
+
+
+class _AppEstado:
+    player = _PlayerEstado()
+    arquivo_atual = "/tmp/video.mp4"
+
+    def _tamanho_projecao(self):
+        return {}
+
+    def _remoto_medidor_estado(self):
+        return {}
+
+
+_info = _estado(_AppEstado())["midia"]
+checar("posição real da mídia vem do player",
+      _info.get("posicao") == 42.25, repr(_info.get("posicao")))
+checar("duração real da mídia vem do player",
+      _info.get("duracao") == 125.5, repr(_info.get("duracao")))
+
 # ── 3. Rota de streaming autenticada ─────────────────────────────────
 checar("a página pede a rota de streaming",
       "/api/remoto/midia_stream" in PAGINA)
@@ -87,9 +153,7 @@ checar("o servidor responde Range (206) para o <video>",
       "_resolver_range" in _SRV and "206 Partial Content" in _SRV)
 checar("o caminho vem do app, não do cliente",
       "midia_stream_info" in _SRV
-      and "midia_stream_info" in open(
-          os.path.join(RAIZ, "navepro", "ui", "remoto.py"),
-          encoding="utf-8").read())
+      and "midia_stream_info" in _UI_SRC)
 
 # ── 4. _resolver_range ───────────────────────────────────────────────
 _ns: dict = {}

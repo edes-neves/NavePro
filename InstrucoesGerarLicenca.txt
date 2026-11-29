@@ -1,0 +1,1 @@
+python3 gerador_licenca.py --cliente Dev --machine-id 96651DD632062D23 --dias 900 --saida /home/secretaria/Downloads
