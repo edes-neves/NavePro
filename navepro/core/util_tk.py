@@ -166,7 +166,7 @@ def _janela_maximizada(janela, area=None) -> bool:
 
 def _habilitar_maximizar_janela(
         janela, geometria_inicial: str | None = None, area=None,
-        ao_mudar_estado=None):
+        ao_mudar_estado=None, atalho_f11: bool = True):
     """Permite maximizar/restaurar `janela` pelo botão do meio da barra de
     título (ou F11), voltando exatamente à geometria normal anterior.
 
@@ -178,6 +178,8 @@ def _habilitar_maximizar_janela(
 
     `ao_mudar_estado`, se informado, é chamado com ``True``/``False`` sempre
     que o estado maximizado mudar (útil para atualizar o rótulo do botão).
+    `atalho_f11=False` deixa o F11 livre para outro atalho (ex.: tela cheia
+    do visor de mídia), sem perder o botão nativo de maximizar.
     Devolve a função que alterna maximizado/restaurado e retorna o novo
     estado.
     """
@@ -321,7 +323,8 @@ def _habilitar_maximizar_janela(
             _notificar()
 
     try:
-        janela.bind("<F11>", _alternar, add="+")
+        if atalho_f11:
+            janela.bind("<F11>", _alternar, add="+")
         janela.bind("<Configure>", _on_configure, add="+")
     except tk.TclError:
         pass

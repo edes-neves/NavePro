@@ -395,6 +395,26 @@ class JanelaOrdemServicoMixin:
         chk_manter._navepro_var = manter_videos_var
         chk_manter.pack(anchor='w', padx=8, pady=(4, 0))
 
+        ocultar_visor_var = tk.BooleanVar(value=False)
+
+        def _alternar_ocultar_visor() -> None:
+            definir = getattr(self, "definir_visor_midia_oculto", None)
+            if callable(definir):
+                try:
+                    definir(bool(ocultar_visor_var.get()))
+                except Exception:
+                    log.exception("Falha ao ocultar o visor de mídia.")
+
+        chk_ocultar_visor = tk.Checkbutton(
+            serv_frame, text="Ocultar janela do vídeo",
+            variable=ocultar_visor_var,
+            command=_alternar_ocultar_visor,
+            bg='#161b22', fg='#c9d1d9', activebackground='#161b22',
+            activeforeground='#f0c040', selectcolor='#6e40c9',
+            highlightthickness=0, bd=0, font=("Arial", 10, "bold"))
+        chk_ocultar_visor._navepro_var = ocultar_visor_var
+        chk_ocultar_visor.pack(anchor='w', padx=8, pady=(0, 4))
+
         marcar_reproduzidos_var = tk.BooleanVar(
             value=bool(dados.get("_marcar_reproduzidos", False)))
 
@@ -3901,3 +3921,14 @@ class JanelaOrdemServicoMixin:
             janela.bind("<Destroy>", _esquecer_sincronizacao_remota, add="+")
         except tk.TclError:
             pass
+
+        # Prévia do vídeo em reprodução: abre em 400x300 no canto inferior
+        # direito do monitor, independente (pode ser movida/maximizada/
+        # minimizada). A caixa "Ocultar janela do vídeo" acima controla a
+        # exibição.
+        iniciar_visor = getattr(self, "iniciar_visor_midia", None)
+        if callable(iniciar_visor):
+            try:
+                iniciar_visor(janela)
+            except Exception:
+                log.exception("Falha ao abrir o visor de mídia.")

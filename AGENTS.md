@@ -96,6 +96,7 @@ navepro/
     janela_ordem_servico.py janela_transferencia.py gerenciador_midias.py
     remoto.py       # controle remoto (token, despacho e handlers do celular)
     execucao_servico.py  # execução do próximo item da Ordem de Serviço
+    visor_midia.py  # prévia do vídeo no PC (mpv embutido, janela topmost, sincronia)
     atualizacao.py  # janelas/flow de atualização (download, flatpak, instruções)
   core/ambiente.py  # _eh_windows(), _tornar_dpi_aware()
   core/anuncios.py  # anúncios: JSON legado + CRUD SQLite, uploads, migração
@@ -190,6 +191,14 @@ icones/                    # PNGs dos botões (fallback; gerados por gerar_icone
   `icone_png="..."` e o nome precisa existir em `icones/` **e** em `gerar_icones.py`
   (`tests/test_icones.py` cobre esse invariante). Fonte monocromática é recusada de
   propósito: desenharia preto sobre o botão escuro.
+- **Prévia da projeção no PC (`navepro/ui/visor_midia.py`):** usa uma segunda
+  instância do mpv embutida por `--wid` (muda, IPC próprio) e acompanha a posição
+  do player do telão; a janela abre em `_VISOR_LARGURA`×`_VISOR_ALTURA` no canto
+  inferior direito e deve ficar acima das demais janelas do NavePro. Como o
+  Ubuntu 26.04 ignora o `-topmost` do Tk, há um fallback por `bind_all` +
+  `wm stackorder` enquanto o app está ativo. F11/duplo clique alternam a tela
+  cheia; `_habilitar_maximizar_janela(..., atalho_f11=False)` deixa o F11 livre.
+  `tests/test_visor_midia.py` cobre geometria, comando do mpv e integração.
 - **Players no Windows:** o **VLC não pode** ser reposicionado/redimensionado por
   código (`direct3d11` faz a janela crescer sem parar); usar `--fullscreen --qt-fullscreen-screennumber=<n>`.
   mpv/SMPlayer abrem sem `--fullscreen` e são posicionados via Win32.

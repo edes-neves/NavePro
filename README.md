@@ -544,6 +544,8 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 - **Tamanho das janelas**: `janela.geometry("LARGURAxALTURA")` em `janela_hinos`
   (Hinos), `janela_biblia` (Bíblia) e na janela de Anúncios.
+- **Tamanho inicial da Prévia da projeção**: `_VISOR_LARGURA`, `_VISOR_ALTURA` e
+  `_VISOR_MARGEM` em `navepro/ui/visor_midia.py`.
 - **Configuração local** (`~/.navepro/config.json`, ignorado do git): cidade/estado,
   monitor do telão e player.
 - **Logs**: a aplicação registra em `~/.navepro/navepro.log` (rotativo). O nível vem
@@ -554,6 +556,21 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 ---
 
 ## 📜 Histórico recente
+
+### Em desenvolvimento
+
+- **Prévia da projeção no PC — janela independente**: ao reproduzir um vídeo
+  com a Ordem de Projeção aberta, uma janela separada (400x300, no canto
+  inferior direito do monitor do operador) mostra o vídeo mudo, com
+  Play/Pause, Parar, maximizar, minimizar e tela cheia (F11 ou duplo clique;
+  Esc/F11 saem). A caixa **Ocultar janela do vídeo** na Ordem controla a
+  exibição.
+- **Prévia da projeção — sincronia com o telão**: a prévia confere a posição
+  do player a cada ~0,5 s, compensa a latência da consulta e corrige desvios
+  pequenos ajustando a velocidade (sem “pulos”) ou buscando a posição exata.
+- **Prévia da projeção — sempre visível**: a janela é reerguida acima das
+  demais janelas do NavePro a cada clique/foco, inclusive em WMs que ignoram
+  o `-topmost` do Tk (como o Ubuntu 26.04).
 
 ### 2.4.7
 

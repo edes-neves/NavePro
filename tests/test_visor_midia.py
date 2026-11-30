@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Testes do visor de mídia do PC (prévia do vídeo na Ordem de Projeção).
+
+A janela embute uma segunda instância do mpv pelo `--wid` do Tk, sem áudio,
+e acompanha posição/pausa do player do telão. Ela abre em 400x300 no canto
+inferior direito do monitor do operador, é uma janela normal e independente
+(com minimizar nativo) e fica sempre por cima de todas as janelas do NavePro.
+F11 e duplo clique alternam a tela cheia (Esc/F11 voltam).
+A Ordem tem uma caixa para ocultá-la. Aqui ficam os invariantes que não
+dependem de abrir uma tela de verdade (geometria, comando do mpv e a
+integração).
+"""
+
+import ast
+import os
+import socket
+import sys
+import tempfile
+import threading
+
+_AQUI = os.path.dirname(os.path.abspath(__file__))
+RAIZ = os.path.dirname(_AQUI)
+if RAIZ not in sys.path:
+    sys.path.insert(0, RAIZ)
+
+_MOD = os.path.join(RAIZ, "navepro", "ui", "visor_midia.py")
+_SRC = open(_MOD, encoding="utf-8").read()
+_TREE = ast.parse(_SRC)
+_FUNCS = {
+    no.name: no for no in _TREE.body
+    if isinstance(no, ast.FunctionDef)
+}
+
+falhas = 0
+
+
+def checar(desc, cond, extra=""):
+    global falhas
+    print(f"{'OK ' if cond else 'X  '} {desc}{(' -> ' + extra) if extra else ''}")
+    if not cond:
+        falhas += 1
+
+
+def _executar(nome: str, ns: dict | None = None) -> dict:
+    ns = ns if ns is not None else {}
+    codigo = ast.get_source_segment(_SRC, _FUNCS[nome])
+    exec(compile(ast.parse(codigo), f"<{nome}>", "exec"), ns)  # noqa: S102
+    return ns
+
+
+# ── 1. Geometria inicial: 400x300 no canto inferior direito ──────────
+ns = _executar("_geometria_visor", {"_VISOR_LARGURA": 400,
+                                    "_VISOR_ALTURA": 300,
+                                    "_VISOR_MARGEM": 12})
+_geo = ns["_geometria_visor"]
+area = (100, 50, 1200, 800)
+x, y, w, h = _geo(area)
+checar("aberto: 400x300", w == 400 and h == 300, repr((w, h)))
+checar("aberto: canto inferior direito com margem",
+      x == 100 + 1200 - 400 - 12 and y == 50 + 800 - 300 - 12,
+      repr((x, y)))
+checar("aberto: cabe dentro do monitor",
+      x >= 100 and y >= 50 and x + w <= 1300 and y + h <= 850,
+      repr((x, y, w, h)))
+x, y, w, h = _geo((0, 0, 250, 180))
+checar("aberto: não passa do monitor pequeno",
+      w == 250 and h == 180 and x == 0 and y == 0, repr((x, y, w, h)))
+
+# ── 2. Comando do mpv embutido ───────────────────────────────────────
+ns = _executar("_montar_comando_visor")
+_montar = ns["_montar_comando_visor"]
+cmd = _montar("/usr/bin/mpv", 9876, "/tmp/np.sock", "/tmp/video.mp4",
+              12.5, True, False)
+texto = " ".join(cmd)
+checar("mpv é embutido no id da janela do Tk", "--wid=9876" in cmd)
+checar("mpv do visor é mudo e sem áudio",
+      "--mute=yes" in cmd and "--ao=null" in cmd and "--volume=0" in cmd)
+checar("mpv do visor não captura o teclado",
+      "--input-vo-keyboard=no" in cmd)
+checar("mpv do visor tem IPC próprio", "--input-ipc-server=/tmp/np.sock" in cmd)
+checar("mpv do visor começa na posição atual do telão",
+      "--start=12.500" in cmd)
+checar("mpv do visor começa pausado quando o telão está pausado",
+      "--pause=yes" in cmd)
+checar("o arquivo é o último argumento", cmd[-1] == "/tmp/video.mp4")
+checar("sem Wayland não força o backend X11", "--vo=x11" not in cmd)
+cmd_wl = _montar("/usr/bin/mpv", 1, "/tmp/np.sock", "/tmp/v.mp4",
+                 0, False, True)
+checar("no Wayland força X11 (o --wid exige XWayland)", "--vo=x11" in cmd_wl)
+checar("sem posição não passa --start",
+      not any(parte.startswith("--start=") for parte in cmd_wl))
+
+# ── 3. Caminho do IPC por sistema ────────────────────────────────────
+ns = _executar("_caminho_ipc_visor", {"os": os, "tempfile": tempfile})
+_caminho = ns["_caminho_ipc_visor"]
+checar("Windows usa named pipe",
+      _caminho(True, 1).startswith("\\\\.\\pipe\\navepro-visor-"))
+checar("Linux usa unix socket na pasta temporária",
+      _caminho(False, 1).endswith(".sock"))
+
+# ── 4. Cliente IPC do unix socket (protocolo JSON do mpv) ────────────
+if not sys.platform.startswith("win"):
+    from navepro.ui.visor_midia import _IpcMpvSocket  # noqa: E402
+
+    with tempfile.TemporaryDirectory() as tmp:
+        caminho = os.path.join(tmp, "mpv.sock")
+        pronto = threading.Event()
+
+        def _servidor():
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                srv.bind(caminho)
+                srv.listen(1)
+                pronto.set()
+                conn, _ = srv.accept()
+                with conn:
+                    dados = b""
+                    while b"\n" not in dados:
+                        dados += conn.recv(4096)
+                    pedido = __import__("json").loads(
+                        dados.split(b"\n", 1)[0].decode())
+                    resposta = {
+                        "request_id": pedido.get("request_id"),
+                        "error": "success",
+                        "data": 12.5,
+                    }
+                    conn.sendall(
+                        (__import__("json").dumps(resposta) + "\n").encode())
+            finally:
+                srv.close()
+
+        th = threading.Thread(target=_servidor, daemon=True)
+        th.start()
+        pronto.wait(2)
+        cliente = _IpcMpvSocket(caminho, timeout_conexao=2)
+        checar("conecta no unix socket do mpv", cliente.conectar())
+        checar("lê uma propriedade do mpv pela mesma interface",
+              cliente.propriedade("time-pos") == 12.5)
+        cliente.fechar()
+
+# ── 5. Integração com a Ordem de Projeção e o encerramento ───────────
+_src_ordem = open(os.path.join(RAIZ, "navepro", "ui",
+                               "janela_ordem_servico.py"),
+                  encoding="utf-8").read()
+_src_app = open(os.path.join(RAIZ, "NavePro.py"), encoding="utf-8").read()
+checar("a Ordem de Projeção inicia o visor ao abrir",
+      "iniciar_visor(janela)" in _src_ordem
+      and '"iniciar_visor_midia"' in _src_ordem)
+checar("AppInterface herda o VisorMidiaMixin",
+      "VisorMidiaMixin" in _src_app)
+checar("o encerramento do app fecha o visor",
+      "self._encerrar_visor_midia()" in _src_app)
+checar("visor não usa grab (não bloqueia a Ordem)",
+      "grab_set" not in _SRC)
+checar("visor é janela normal/independente (sem transient)",
+      "tk.Toplevel(self.root)" in _SRC
+      and "janela.transient(" not in _SRC)
+checar("visor não segue a Ordem ao ser movida/redimensionada",
+      "_ao_configurar_ordem_visor" not in _SRC)
+checar("visor tem minimizar nativo e maximizar",
+      "janela.iconify()" in _SRC and "_habilitar_maximizar_janela" in _SRC)
+checar("visor fica sempre por cima de todas as janelas (-topmost)",
+      '_aplicar_topmost_visor' in _SRC
+      and 'attributes("-topmost", True)' in _SRC)
+checar("clique/foco em qualquer janela do NavePro reergue o visor",
+      "bind_all(" in _SRC
+      and "_ao_interagir_navepro" in _SRC
+      and "_reforcar_visor_no_topo" in _SRC)
+checar("fallback para WMs que ignoram -topmost (Ubuntu 26.04)",
+      "_garantir_visor_no_topo_navepro" in _SRC
+      and "focus_displayof" in _SRC
+      and '"stackorder", "."' in _SRC
+      and "_visor_midia_topo_ciclo" in _SRC)
+checar("o mpv só é embutido depois que a janela foi mapeada",
+      "_agendar_visor_midia(80)" in _SRC)
+checar("a prévia tenta reabrir uma vez antes de mostrar o erro",
+      "_visor_midia_reiniciado" in _SRC and "reinicio=True" in _SRC)
+checar("erros do mpv ficam registrados no log",
+      "mpv da prévia encerrou" in _SRC and "_ler_stderr" in _SRC)
+checar("sincronia fina: corrige desvio por seek ou velocidade",
+      "_VISOR_DESVIO_SEEK" in _SRC and "_VISOR_DESVIO_FINO" in _SRC
+      and "definir_velocidade" in _SRC
+      and "_aplicar_velocidade_visor" in _SRC)
+checar("a posição do visor é comparada no mesmo instante da do telão",
+      "fim - inicio" in _SRC and "time.monotonic()" in _SRC)
+checar("o F11 do visor é tela cheia (não o maximizar da Ordem)",
+      'janela.bind("<F11>"' in _SRC
+      and "_alternar_tela_cheia_visor" in _SRC
+      and "atalho_f11=False" in _SRC)
+checar("Esc e duplo clique saem/alternam a tela cheia",
+      'janela.bind("<Escape>"' in _SRC
+      and "_sair_tela_cheia_visor" in _SRC
+      and 'janela.bind("<Double-Button-1>"' in _SRC
+      and 'janela.attributes("-fullscreen", True)' in _SRC)
+checar("a Ordem tem a caixa para ocultar a janela do vídeo",
+      'text="Ocultar janela do vídeo"' in _src_ordem
+      and "definir_visor_midia_oculto" in _src_ordem)
+checar("a ocultação impede a reabertura do visor",
+      "_visor_midia_oculto_usuario" in _SRC)
+
+print()
+if falhas:
+    print(f"X {falhas} teste(s) falharam.")
+    sys.exit(1)
+print("OK todos os testes do visor de mídia do PC passaram.")

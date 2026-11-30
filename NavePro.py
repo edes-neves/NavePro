@@ -119,6 +119,7 @@ from navepro.ui.navegacao import NavegacaoSlidesMixin
 from navepro.ui.painel import PainelMixin
 from navepro.ui.remoto import ControleRemotoMixin
 from navepro.ui.tema_painel import TemaPainelMixin
+from navepro.ui.visor_midia import VisorMidiaMixin
 
 # Botões e campos de digitação de todo o app desenham cantos arredondados.
 # `tk` vira uma fachada que delega tudo ao tkinter real, trocando apenas
@@ -260,7 +261,7 @@ log = get_logger("app")
 # ────────────────────────────────────────────────────────────────────
 
 
-class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, ExecucaoServicoMixin, AtualizacaoMixin, JanelaHinosMixin, JanelaBibliaGradeMixin, JanelaBibliaMixin, JanelaAnunciosMixin, JanelaOrdemServicoMixin, JanelaTransferenciaMixin, GerenciadorMidiasMixin, ConfigRelogioMixin, PainelMixin, LicencaMixin, AtalhosMixin):
+class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, ExecucaoServicoMixin, AtualizacaoMixin, JanelaHinosMixin, JanelaBibliaGradeMixin, JanelaBibliaMixin, JanelaAnunciosMixin, JanelaOrdemServicoMixin, JanelaTransferenciaMixin, GerenciadorMidiasMixin, ConfigRelogioMixin, VisorMidiaMixin, PainelMixin, LicencaMixin, AtalhosMixin):
     """Interface gráfica principal do sistema de projeção."""
 
     def __init__(self) -> None:
@@ -2579,6 +2580,7 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             if self.player:
                 self.player.parar_agora()
                 self.player.telao.fechar()
+            self._encerrar_visor_midia()
             # 2. Para o worker de busca
             if hasattr(self, 'search_worker'):
                 self.search_worker.stop()
