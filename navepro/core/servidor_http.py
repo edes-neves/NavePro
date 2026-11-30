@@ -76,6 +76,12 @@ _MAX_CONEXOES = 64
 # inteiro na memória).
 _BLOCO_DOWNLOAD = 1024 * 1024
 
+# Ações remotas na thread do Tk. A maioria responde rápido; executar um item
+# da Ordem de Projeção pode baixar um vídeo do YouTube antes de tocar, então
+# precisa de um prazo compatível com o download (1800 s) + folga.
+_TIMEOUT_REMOTO = 5.0
+_TIMEOUT_REMOTO_DOWNLOAD = 1900.0
+
 
 class _RespostaArquivo:
     """Resposta HTTP cujo corpo é um arquivo, enviado em blocos.
@@ -542,11 +548,19 @@ class ServidorAsyncHTTP:
             enviado.encode('utf-8'), self.token.encode('utf-8'))
 
     def _remoto(self, acao: str, dados: dict) -> Any:
-        """Despacha uma ação remota para o app (na thread do Tk)."""
+        """Despacha uma ação remota para o app (na thread do Tk).
+
+        ``executar_servico`` espera o download do YouTube (feito com a
+        janela de progresso) antes de tocar; por isso usa o prazo longo. O
+        chamador roda isto fora do event loop (``asyncio.to_thread``), então
+        a espera não trava as outras requisições do controle remoto.
+        """
         remoto = self.remoto
         if remoto is None:
             raise RuntimeError("Controle remoto não conectado ao servidor")
-        return self._na_ui(lambda: remoto(acao, dados))
+        timeout = (_TIMEOUT_REMOTO_DOWNLOAD if acao == 'executar_servico'
+                   else _TIMEOUT_REMOTO)
+        return self._na_ui(lambda: remoto(acao, dados), timeout)
 
     def _exige_remoto(self, headers: dict, params: dict) -> bytes | None:
         """Retorna None se autorizado, ou a resposta de erro a enviar."""
@@ -629,7 +643,7 @@ class ServidorAsyncHTTP:
                 acao, dados = self._remoto_get(path, params)
             except KeyError:
                 return self._responder_erro_bytes("Rota não encontrada", 404)
-            return self._executar_remoto(acao, dados)
+            return await asyncio.to_thread(self._executar_remoto, acao, dados)
         # ── API de mídia (somente loopback; checado no _process_request) ──
         if path == '/api/midia':
             return self._handle_get_midia_bytes(params)
@@ -860,7 +874,7 @@ class ServidorAsyncHTTP:
                     raise ValueError("JSON deve ser um objeto")
             except (ValueError, UnicodeDecodeError) as e:
                 return self._responder_erro_bytes(f"Corpo inválido: {e}", 400)
-            return self._executar_remoto(acao, dados)
+            return await asyncio.to_thread(self._executar_remoto, acao, dados)
         return self._responder_erro_bytes("Rota não encontrada", 404)
 
     def _handle_upload_bytes(self, headers: dict, body: bytes) -> bytes:

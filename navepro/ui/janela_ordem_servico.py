@@ -887,6 +887,99 @@ class JanelaOrdemServicoMixin:
             for iid in alterados:
                 _sincronizar_marca_item(iid)
 
+        def _assinatura_itens(itens: list) -> list:
+            """Assinatura dos campos que mudam a montagem dos cartões.
+
+            De propósito ignora ``reproduzido``: a marcação tem sincronização
+            própria (só atualiza o cartão) e não precisa remontar a lista.
+            """
+            assinatura = []
+            for it in itens:
+                if not isinstance(it, dict):
+                    continue
+                vers = it.get("versiculos")
+                try:
+                    vers = tuple(
+                        tuple(v) if isinstance(v, (list, tuple)) else v
+                        for v in (vers or []))
+                except TypeError:
+                    vers = ()
+                assinatura.append((
+                    str(it.get("id") or ""),
+                    str(it.get("tipo") or ""),
+                    str(it.get("referencia_id")
+                        if it.get("referencia_id") is not None else ""),
+                    str(it.get("titulo_custom") or ""),
+                    str(it.get("letra_snapshot") or ""),
+                    str(it.get("caminho_arquivo") or ""),
+                    str(it.get("youtube_url") or ""),
+                    str(it.get("duracao_estimada_segundos") or ""),
+                    vers,
+                ))
+            return assinatura
+
+        def _sincronizar_itens_do_disco() -> bool:
+            """Traz do JSON itens adicionados/editados/apagados/movidos fora.
+
+            O controle remoto grava direto em ``servicos.json``. Sem repor a
+            estrutura na cópia em memória, um item criado no celular não
+            aparecia no computador — e o próximo salvamento da janela
+            apagava o item do celular.
+            """
+            disco = _carregar_servicos_json()
+            por_id = {
+                str(serv.get("id")): serv
+                for serv in (disco.get("servicos") or [])
+                if isinstance(serv, dict)}
+            atual = servico_selecionado_id[0]
+            mudou_atual = False
+            for serv in dados.get("servicos") or []:
+                if not isinstance(serv, dict):
+                    continue
+                do_disco = por_id.get(str(serv.get("id")))
+                if do_disco is None:
+                    continue
+                itens_disco = [dict(it)
+                               for it in (do_disco.get("itens") or [])
+                               if isinstance(it, dict)]
+                # Marcações ainda pendentes de gravação nesta janela não
+                # podem ser desfeitas pela cópia do disco.
+                for it in itens_disco:
+                    chave = (serv.get("id"), str(it.get("id") or ""))
+                    pendente = _marcacoes_pendentes.get(chave)
+                    if pendente is not None:
+                        it["reproduzido"] = pendente[0]
+                antes = _assinatura_itens(serv.get("itens") or [])
+                depois = _assinatura_itens(itens_disco)
+                if antes == depois:
+                    continue
+                serv["itens"] = itens_disco
+                if str(serv.get("id")) == str(atual):
+                    mudou_atual = True
+            try:
+                proximo_disco = int(disco.get("_proximo_id_item") or 0)
+            except (TypeError, ValueError):
+                proximo_disco = 0
+            try:
+                proximo_local = int(dados.get("_proximo_id_item") or 0)
+            except (TypeError, ValueError):
+                proximo_local = 0
+            if proximo_disco > proximo_local:
+                dados["_proximo_id_item"] = proximo_disco
+            if mudou_atual:
+                _carregar_itens()
+            return mudou_atual
+
+        def _sincronizar_do_remoto() -> None:
+            """Replica na janela uma alteração feita pelo controle remoto."""
+            try:
+                if not janela.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            _sincronizar_itens_do_disco()
+            _sincronizar_marcacoes_do_disco()
+
         def _salvar_dados() -> bool:
             """Salva a janela sem atropelar marcações feitas no celular."""
             _sincronizar_marcacoes_do_disco()
@@ -898,6 +991,7 @@ class JanelaOrdemServicoMixin:
                     return
             except tk.TclError:
                 return
+            _sincronizar_itens_do_disco()
             _sincronizar_marcacoes_do_disco()
             try:
                 janela.after(2000, _sincronizar_marcacoes_periodicamente)
@@ -3734,5 +3828,21 @@ class JanelaOrdemServicoMixin:
         # periodicamente para a lista do computador não ficar desatualizada.
         try:
             janela.after(2000, _sincronizar_marcacoes_periodicamente)
+        except tk.TclError:
+            pass
+
+        # Alterações de itens feitas no celular avisam na hora (sem esperar
+        # o próximo ciclo), para o item novo aparecer imediatamente no PC.
+        self._ordem_servico_sincronizar = _sincronizar_do_remoto
+
+        def _esquecer_sincronizacao_remota(event=None) -> None:
+            if event is not None and event.widget is not janela:
+                return
+            if (getattr(self, "_ordem_servico_sincronizar", None)
+                    is _sincronizar_do_remoto):
+                self._ordem_servico_sincronizar = None
+
+        try:
+            janela.bind("<Destroy>", _esquecer_sincronizacao_remota, add="+")
         except tk.TclError:
             pass

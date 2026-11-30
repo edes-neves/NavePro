@@ -88,6 +88,20 @@ class ControleRemotoMixin:
             fut.cancel()
             raise TimeoutError(
                 "O aplicativo não respondeu a tempo") from None
+    def _avisar_ordem_servico(self) -> None:
+        """Recarrega a janela da Ordem de Projeção após uma alteração remota.
+
+        O celular grava direto em ``servicos.json``. Sem este aviso a janela
+        aberta no computador continuaria com a cópia antiga (item novo não
+        aparece) e o próximo salvamento dela apagaria a alteração do celular.
+        """
+        sincronizar = getattr(self, "_ordem_servico_sincronizar", None)
+        if not callable(sincronizar):
+            return
+        try:
+            sincronizar()
+        except Exception:  # noqa: BLE001 — nunca derruba a ação remota
+            log.exception("Falha ao sincronizar a janela da Ordem de Projeção.")
     def _aplicar_acesso_remoto(self) -> None:
         """(Re)configura bind e token do servidor HTTP conforme a config."""
         if not getattr(self, '_servidor_thread', None):
@@ -1358,6 +1372,7 @@ class ControleRemotoMixin:
             if not _salvar_servicos_json(todos):
                 return {'ok': False,
                         'erro': 'Não foi possível salvar em servicos.json.'}
+            self._avisar_ordem_servico()
             return {'ok': True, 'id': novo_id, 'total': len(itens)}
 
         if operacao in ('apagar', 'excluir', 'delete', 'remover'):
@@ -1369,6 +1384,7 @@ class ControleRemotoMixin:
             if not _salvar_servicos_json(todos):
                 return {'ok': False,
                         'erro': 'Não foi possível salvar em servicos.json.'}
+            self._avisar_ordem_servico()
             return {'ok': True, 'total': len(serv['itens'])}
 
         if operacao in ('marcar', 'marcar_reproduzido', 'reproduzido'):
@@ -1380,6 +1396,7 @@ class ControleRemotoMixin:
             if not marcar_item_servico(serv.get('id'), item_id, marcado):
                 return {'ok': False,
                         'erro': 'Não foi possível salvar em servicos.json.'}
+            self._avisar_ordem_servico()
             return {'ok': True, 'id': itens[idx].get('id'),
                     'reproduzido': marcado}
 
@@ -1399,6 +1416,7 @@ class ControleRemotoMixin:
             if not _salvar_servicos_json(todos):
                 return {'ok': False,
                         'erro': 'Não foi possível salvar em servicos.json.'}
+            self._avisar_ordem_servico()
             return {'ok': True, 'total': len(itens), 'indice': movido}
 
         return {'ok': False, 'erro': f'Operação inválida: "{operacao}".'}
