@@ -557,7 +557,7 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ## 📜 Histórico recente
 
-### Em desenvolvimento
+### 2.4.8
 
 - **Prévia da projeção no PC — janela independente**: ao reproduzir um vídeo
   com a Ordem de Projeção aberta, uma janela separada (400x300, no canto

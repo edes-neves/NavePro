@@ -35,6 +35,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.4.8" date="2026-11-30">
+      <description>
+        <ul>
+          <li>Prévia da projeção no PC: janela independente (400x300) no canto inferior direito do monitor, com Play/Pause, Parar, minimizar, maximizar e tela cheia (F11/duplo clique)</li>
+          <li>Prévia sincronizada com o player do telão, corrigindo desvios por busca de posição e ajuste de velocidade</li>
+          <li>Prévia sempre acima das janelas do NavePro, com fallback para WMs que ignoram -topmost (Ubuntu 26.04)</li>
+          <li>Caixa "Ocultar janela do vídeo" na Ordem de Projeção</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.4.7" date="2026-11-29">
       <description>
         <ul>
