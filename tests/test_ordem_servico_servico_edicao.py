@@ -316,8 +316,9 @@ def _rodar():
           "selectcolor='#238636'" in _SRC)
     check("item marcado fica tachado (overstrike)",
           "_fonte_com_risco" in _SRC and '"overstrike"' in _SRC)
-    check("topo tem a opção Marcar reproduzidos",
-          'text="Marcar reproduzidos"' in _SRC)
+    check("topo tem a opção Marcar reproduzidos / Desmarcar todos",
+          '"Marcar reproduzidos"' in _SRC
+          and '"Desmarcar todos"' in _SRC)
     check("execução marca o item só quando ele termina",
           "marcar_reproduzido=marcar" in _SRC
           and "ao_terminar=_ao_terminar_item" in _SRC

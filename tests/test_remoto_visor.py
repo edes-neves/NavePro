@@ -109,6 +109,7 @@ _ns_estado: dict = {
     "APP_VERSION": "0", "os": os,
     "_previa_slide": lambda slide: "",
     "_SERVICO_PROXIMO_ITEM": {},
+    "_carregar_servicos_json": lambda: {"_marcar_reproduzidos": False},
 }
 exec(compile(_fonte_ui("_remoto_estado"), "<_remoto_estado>", "exec"),
      _ns_estado)  # noqa: S102

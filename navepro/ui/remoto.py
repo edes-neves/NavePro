@@ -40,6 +40,7 @@ from navepro.core.servicos import (
     _salvar_servicos_json,
     definir_manter_videos_servico,
     definir_marcar_reproduzidos,
+    desmarcar_itens_reproduzidos,
     dia_do_servico,
     marcar_item_servico,
     servico_manter_videos,
@@ -369,6 +370,8 @@ class ControleRemotoMixin:
                 'executar_servico': lambda d: self._remoto_executar_servico(d),
                 'servico_item': lambda d: self._remoto_servico_item(d),
                 'servico_auto': lambda d: self._remoto_servico_auto(d),
+                'servico_desmarcar': lambda d:
+                    self._remoto_servico_desmarcar(d),
                 'servico_manter_videos': lambda d:
                     self._remoto_servico_manter_videos(d),
                 'medidor': lambda d: self._remoto_medidor(d),
@@ -619,6 +622,9 @@ class ControleRemotoMixin:
         return {'ok': True, 'versao': APP_VERSION,
                 'telao': info_telao, 'midia': info_midia,
                 'medidor': self._remoto_medidor_estado(),
+                'marcar_reproduzidos': bool(
+                    _carregar_servicos_json().get('_marcar_reproduzidos',
+                                                  False)),
                 'proximos_servico': dict(_SERVICO_PROXIMO_ITEM)}
     def _remoto_medidor_estado(self) -> dict:
         """Estado do cronômetro e da contagem regressiva."""
@@ -1079,7 +1085,20 @@ class ControleRemotoMixin:
         if not definir_marcar_reproduzidos(ativo):
             return {'ok': False,
                     'erro': 'Não foi possível salvar em servicos.json.'}
+        self._avisar_ordem_servico()
         return {'ok': True, 'marcar_reproduzidos': ativo}
+    def _remoto_servico_desmarcar(self, dados: dict) -> dict:
+        """'Desmarcar todos': tira o reproduzido dos itens de uma projeção."""
+        alvo = str(dados.get('id') or dados.get('servico') or '')
+        serv = self._localizar_servico(alvo)
+        if serv is None:
+            return {'ok': False, 'erro': 'Projeção não encontrada.'}
+        total = desmarcar_itens_reproduzidos(serv.get('id'))
+        if total is None:
+            return {'ok': False,
+                    'erro': 'Não foi possível salvar em servicos.json.'}
+        self._avisar_ordem_servico()
+        return {'ok': True, 'id': serv.get('id'), 'total': total}
 
     def _remoto_servico_manter_videos(self, dados: dict) -> dict:
         """Liga/desliga a preservação dos vídeos de uma programação."""

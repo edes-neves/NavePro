@@ -192,6 +192,31 @@ def definir_marcar_reproduzidos(ativo: bool) -> bool:
     return _salvar_servicos_json(dados)
 
 
+def desmarcar_itens_reproduzidos(servico_id) -> int | None:
+    """Desmarcar todos: tira o reproduzido de TODOS os itens do serviço.
+
+    Devolve quantos itens foram desmarcados (0 se nenhum estava marcado) ou
+    ``None`` quando o serviço não existe ou o arquivo não pôde ser salvo.
+    Relê o servicos.json e altera só essas marcações, preservando o restante.
+    """
+    dados = _carregar_servicos_json()
+    serv = next((s for s in (dados.get("servicos") or [])
+                 if str(s.get("id") or "") == str(servico_id)), None)
+    if serv is None:
+        return None
+    total = 0
+    for item in serv.get("itens") or []:
+        if not isinstance(item, dict) or not item.get("reproduzido"):
+            continue
+        item["reproduzido"] = False
+        total += 1
+    if not total:
+        return 0
+    if not _salvar_servicos_json(dados):
+        return None
+    return total
+
+
 def _carregar_preservar_youtube() -> dict[str, bool]:
     """Lê o mapa id da programação -> manter vídeos do YouTube."""
     try:

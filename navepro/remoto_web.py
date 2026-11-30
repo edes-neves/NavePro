@@ -29,6 +29,8 @@ A API usada (tudo com o header `X-Token`):
   POST /api/remoto/servico_item→ {operacao: add|editar|apagar|mover|marcar,
                                    servico, ...}
   POST /api/remoto/servico_auto→ {ativo} liga/desliga marcar reproduzidos
+  POST /api/remoto/servico_desmarcar → {id} desmarca todos os itens da
+                                   programação ("Desmarcar todos")
   POST /api/remoto/servico_manter_videos → {id, ativo} mantém os vídeos
                                    do YouTube da programação ao fechar
   POST /api/remoto/medidor     → {qual, acao, seg?, titulo?}
@@ -1536,23 +1538,57 @@ function diaDoServico(s) {
   return 'domingo';
 }
 
+function atualizarRotuloMarcar(ativo) {
+  var lbl = document.getElementById('lbl_marcar_reproduzidos');
+  if (lbl) {
+    lbl.textContent = ativo ? 'Desmarcar todos' : 'Marcar reproduzidos';
+  }
+}
+
 function atualizarCheckMarcar() {
   var chk = document.getElementById('chk_marcar_reproduzidos');
   if (chk) chk.checked = !!MARCAR_REPRODUZIDOS;
+  atualizarRotuloMarcar(!!MARCAR_REPRODUZIDOS);
 }
 
 function alternarMarcarReproduzidos(ativo) {
   apiPost('/api/remoto/servico_auto', {ativo: !!ativo}).then(function(j) {
-    if (j && j.ok) {
-      MARCAR_REPRODUZIDOS = !!j.marcar_reproduzidos;
-      aviso(MARCAR_REPRODUZIDOS
-            ? 'Itens reproduzidos ser\u00e3o marcados'
-            : 'Marca\u00e7\u00e3o autom\u00e1tica desligada', '#238636');
-    } else {
+    if (!j || !j.ok) {
       MARCAR_REPRODUZIDOS = !ativo;
       aviso('N\u00e3o foi poss\u00edvel salvar a op\u00e7\u00e3o');
+      atualizarCheckMarcar();
+      return;
     }
+    MARCAR_REPRODUZIDOS = !!j.marcar_reproduzidos;
+    if (MARCAR_REPRODUZIDOS) {
+      aviso('Itens reproduzidos ser\u00e3o marcados', '#238636');
+      atualizarCheckMarcar();
+      return;
+    }
+    // Caixa desmarcada: al\u00e9m de desligar a marca\u00e7\u00e3o autom\u00e1tica,
+    // limpa o "reproduzido" dos itens da programa\u00e7\u00e3o aberta.
+    var serv = SERVICO_SEL;
     atualizarCheckMarcar();
+    if (!serv) {
+      aviso('Abra "Itens" de uma programa\u00e7\u00e3o para desmarcar.',
+            '#b08800');
+      return;
+    }
+    apiPost('/api/remoto/servico_desmarcar', {id: serv.id})
+      .then(function(k) {
+        if (!k || !k.ok) {
+          aviso((k && k.erro) || 'N\u00e3o foi poss\u00edvel desmarcar');
+        } else if (k.total) {
+          aviso(k.total + ' item(ns) desmarcado(s)', '#238636');
+        } else {
+          aviso('Nenhum item estava marcado', '#238636');
+        }
+        carregarItensServico();
+      })
+      .catch(function() {
+        aviso('N\u00e3o foi poss\u00edvel desmarcar os itens');
+        carregarItensServico();
+      });
   }).catch(function() {
     MARCAR_REPRODUZIDOS = !ativo;
     atualizarCheckMarcar();
@@ -2338,6 +2374,11 @@ function atualizarEstado() {
     document.getElementById('tam_imagem').textContent =
       'imagem ' + (Number(t.imagem_escala) || 1).toFixed(2) + '×';
     mostrarMedidor(j.medidor);
+    var marcar = !!j.marcar_reproduzidos;
+    if (marcar !== MARCAR_REPRODUZIDOS) {
+      MARCAR_REPRODUZIDOS = marcar;
+      atualizarCheckMarcar();
+    }
     sincronizarPainelMidia(j);
     var mt = document.getElementById('med_tela');
     mt.textContent = (j.medidor.cronometro.rodando ? 'cronômetro ' + j.medidor.cronometro.tempo : '') +
@@ -2589,7 +2630,7 @@ PAGINA = """<!DOCTYPE html>
     <label class="check serv-auto">
       <input type="checkbox" id="chk_marcar_reproduzidos"
              onchange="alternarMarcarReproduzidos(this.checked)">
-      Marcar reproduzidos
+      <span id="lbl_marcar_reproduzidos">Marcar reproduzidos</span>
     </label>
     <div class="serv-subtitulo">Programa&ccedil;&atilde;o:</div>
     <ul id="lista_servicos"><li class="vazio">Carregando...</li></ul>

@@ -113,6 +113,13 @@ check("item reproduzido fica tachado no celular",
       and "text-decoration: line-through" in CSS)
 check("API de marcação automática é chamada pela página",
       "/api/remoto/servico_auto" in PAGINA)
+check("caixa marcada vira \"Desmarcar todos\"",
+      'id="lbl_marcar_reproduzidos"' in PAGINA
+      and "atualizarRotuloMarcar" in JS
+      and "'Desmarcar todos'" in JS)
+check("desmarcar todos limpa os itens da programação aberta",
+      "/api/remoto/servico_desmarcar" in PAGINA
+      and "SERVICO_SEL.id" in JS)
 check("aba Serviço permite manter vídeos do YouTube",
       "definirManterVideos" in JS and "manter-videos" in JS)
 check("rota de manter vídeos existe na página e no servidor",

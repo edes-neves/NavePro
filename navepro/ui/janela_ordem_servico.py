@@ -41,6 +41,7 @@ from navepro.core.servicos import (
     _salvar_servicos_json,
     definir_manter_videos_servico,
     definir_marcar_reproduzidos,
+    desmarcar_itens_reproduzidos,
     esquecer_manter_videos_servico,
     servico_manter_videos,
 )
@@ -397,15 +398,32 @@ class JanelaOrdemServicoMixin:
         marcar_reproduzidos_var = tk.BooleanVar(
             value=bool(dados.get("_marcar_reproduzidos", False)))
 
+        def _rotulo_marcar_reproduzidos(ativo: bool) -> None:
+            """Marcado = "Desmarcar todos"; desmarcado = "Marcar reproduzidos"."""
+            try:
+                chk_marcar.configure(
+                    text=("Desmarcar todos" if ativo
+                          else "Marcar reproduzidos"))
+            except tk.TclError:
+                pass
+
         def _alternar_marcar_reproduzidos() -> None:
             ativo = bool(marcar_reproduzidos_var.get())
             dados["_marcar_reproduzidos"] = ativo
             if not definir_marcar_reproduzidos(ativo):
                 log.debug("Não foi possível guardar a opção de marcar "
                           "itens reproduzidos em servicos.json.")
+            _rotulo_marcar_reproduzidos(ativo)
+            if not ativo:
+                # Desmarcou a caixa: além de desligar a marcação automática,
+                # limpa o "reproduzido" dos itens da programação aberta (a
+                # mesma ação do "Desmarcar todos" no controle remoto).
+                _desmarcar_itens_do_servico_atual()
 
         chk_marcar = tk.Checkbutton(
-            prog_frame, text="Marcar reproduzidos",
+            prog_frame,
+            text=("Desmarcar todos" if marcar_reproduzidos_var.get()
+                  else "Marcar reproduzidos"),
             variable=marcar_reproduzidos_var,
             command=_alternar_marcar_reproduzidos,
             bg='#161b22', fg='#c9d1d9', activebackground='#161b22',
@@ -966,9 +984,42 @@ class JanelaOrdemServicoMixin:
                 proximo_local = 0
             if proximo_disco > proximo_local:
                 dados["_proximo_id_item"] = proximo_disco
+            _sincronizar_opcao_marcar(disco)
             if mudou_atual:
                 _carregar_itens()
             return mudou_atual
+
+        def _sincronizar_opcao_marcar(disco: dict) -> None:
+            """Reflete na janela a opção ligada/desligada por outra via."""
+            ativo = bool(disco.get("_marcar_reproduzidos"))
+            dados["_marcar_reproduzidos"] = ativo
+            try:
+                if bool(marcar_reproduzidos_var.get()) == ativo:
+                    return
+                marcar_reproduzidos_var.set(ativo)
+            except tk.TclError:
+                return
+            _rotulo_marcar_reproduzidos(ativo)
+
+        def _desmarcar_itens_do_servico_atual() -> int:
+            """Limpa o "reproduzido" de todos os itens da programação aberta."""
+            serv = _servico_atual()
+            if serv is None:
+                return 0
+            # Grava primeiro os cliques recentes: a leitura seguinte do
+            # servicos.json não pode desfazer uma marcação ainda pendente.
+            _salvar_marcacoes_pendentes()
+            total = desmarcar_itens_reproduzidos(serv.get("id"))
+            if total is None:
+                log.debug("Não foi possível desmarcar os itens reproduzidos "
+                          "da programação em servicos.json.")
+                tkinter.messagebox.showwarning(
+                    "⚠️", "Não foi possível desmarcar os itens reproduzidos.",
+                    parent=janela)
+                return 0
+            if total:
+                _sincronizar_marcacoes_do_disco()
+            return total
 
         def _sincronizar_do_remoto() -> None:
             """Replica na janela uma alteração feita pelo controle remoto."""
@@ -977,6 +1028,10 @@ class JanelaOrdemServicoMixin:
                     return
             except tk.TclError:
                 return
+            # Grava cliques locais ainda pendentes antes de reler. Se o
+            # celular acabou de desmarcar o mesmo item, a pendência é
+            # descartada (o disco já mudou) e o "Desmarcar todos" prevalece.
+            _salvar_marcacoes_pendentes()
             _sincronizar_itens_do_disco()
             _sincronizar_marcacoes_do_disco()
 

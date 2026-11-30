@@ -13,6 +13,7 @@ Cobre dois pontos que faziam o item criado pelo celular não funcionar no PC:
 import ast
 import os
 import sys
+import types
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(_AQUI)
@@ -70,6 +71,7 @@ ns.update({
     "servico_selecionado_id": [7],
     "_marcacoes_pendentes": {(7, "1"): (False, True)},
     "_carregar_itens": lambda: recarregou.append(True),
+    "_sincronizar_opcao_marcar": lambda disco: None,
 })
 mudou = ns["_sincronizar_itens_do_disco"]()
 itens = dados["servicos"][0]["itens"]
@@ -141,6 +143,81 @@ r = _handler(fake, {"operacao": "marcar", "servico": 7, "id": 1,
                     "reproduzido": True})
 checar("marcação remota também atualiza a janela na hora",
        r.get("ok") and fake.avisos == 1, repr((r, fake.avisos)))
+
+# ── 2b) "Desmarcar todos" na janela do PC ────────────────────────────
+class _Var:
+    def __init__(self, valor=False):
+        self.valor = valor
+
+    def get(self):
+        return self.valor
+
+
+rotulos = []
+limpou = []
+ns_toggle = {
+    "marcar_reproduzidos_var": _Var(False),
+    "dados": {},
+    "definir_marcar_reproduzidos": lambda ativo: True,
+    "log": types.SimpleNamespace(debug=lambda *a, **k: None),
+    "_rotulo_marcar_reproduzidos": lambda ativo: rotulos.append(ativo),
+    "_desmarcar_itens_do_servico_atual": lambda: limpou.append(True),
+}
+_toggle_src = ast.get_source_segment(
+    _src_janela, _funcs["_alternar_marcar_reproduzidos"])
+exec(compile(ast.parse(_toggle_src), "<_alternar_marcar>", "exec"),
+     ns_toggle)  # noqa: S102
+_toggle = ns_toggle["_alternar_marcar_reproduzidos"]
+
+_toggle()
+checar("desmarcar a caixa limpa os itens e volta ao rótulo antigo",
+       limpou == [True] and rotulos[-1] is False, repr((limpou, rotulos)))
+ns_toggle["marcar_reproduzidos_var"].valor = True
+_toggle()
+checar("marcar a caixa não limpa nenhum item",
+       len(limpou) == 1 and rotulos[-1] is True, repr((limpou, rotulos)))
+
+# ── 2c) "Desmarcar todos" na API do controle remoto ──────────────────
+_src_desmarcar = None
+for no in ast.walk(_arvore_remoto):
+    if isinstance(no, ast.ClassDef) and no.name == "ControleRemotoMixin":
+        for m in no.body:
+            if (isinstance(m, ast.FunctionDef)
+                    and m.name == "_remoto_servico_desmarcar"):
+                _src_desmarcar = ast.get_source_segment(_src_remoto, m)
+if _src_desmarcar is None:
+    raise AssertionError(
+        "ControleRemotoMixin._remoto_servico_desmarcar não encontrada")
+pedidos = []
+ns_desmarcar = {
+    "desmarcar_itens_reproduzidos":
+        lambda sid: pedidos.append(sid) or 2,
+}
+exec(compile(ast.parse(_src_desmarcar), "<_remoto_servico_desmarcar>",
+             "exec"), ns_desmarcar)  # noqa: S102
+_desmarcar = ns_desmarcar["_remoto_servico_desmarcar"]
+
+
+class _FakeDesmarcar:
+    def __init__(self):
+        self.avisos = 0
+
+    def _localizar_servico(self, alvo):
+        return {"id": int(alvo)} if str(alvo) == "7" else None
+
+    def _avisar_ordem_servico(self):
+        self.avisos += 1
+
+
+fake = _FakeDesmarcar()
+r = _desmarcar(fake, {"id": 7})
+checar("API desmarca e avisa a janela do PC",
+       r.get("ok") and r.get("total") == 2
+       and pedidos == [7] and fake.avisos == 1, repr((r, pedidos)))
+fake = _FakeDesmarcar()
+r = _desmarcar(fake, {"id": 99})
+checar("API recusa programação inexistente",
+       not r.get("ok") and fake.avisos == 0, repr(r))
 
 # ── 3) A ação que baixa o vídeo não usa o prazo curto ────────────────
 _src_servidor = open(os.path.join(RAIZ, "navepro", "core",

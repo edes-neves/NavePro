@@ -150,6 +150,20 @@ def _rodar() -> int:
             checar("opção de marcar reproduzidos é salva",
                    servicos_mod.definir_marcar_reproduzidos(True)
                    and salvo["_marcar_reproduzidos"] is True)
+
+            dados_marcados = {"servicos": [{"id": 1, "nome": "Culto", "itens": [
+                {"id": 10, "reproduzido": True},
+                {"id": 11, "reproduzido": False},
+                {"id": 12, "reproduzido": True}]}]}
+            servicos_mod._carregar_servicos_json = lambda: dados_marcados
+            checar("desmarcar todos limpa só os itens marcados do serviço",
+                   servicos_mod.desmarcar_itens_reproduzidos(1) == 2
+                   and not any(i["reproduzido"]
+                               for i in salvo["servicos"][0]["itens"]))
+            checar("desmarcar todos sem itens marcados devolve 0",
+                   servicos_mod.desmarcar_itens_reproduzidos(1) == 0)
+            checar("desmarcar todos em serviço inexistente devolve None",
+                   servicos_mod.desmarcar_itens_reproduzidos(99) is None)
         finally:
             servicos_mod._carregar_servicos_json = original_carregar
             servicos_mod._salvar_servicos_json = original_salvar
