@@ -219,6 +219,7 @@ jobs:
   publish-repo:
     name: Publicar repositório Flatpak (gh-pages)
     if: startsWith(github.ref, 'refs/tags/')
+    needs: [flatpak]
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
@@ -235,22 +236,27 @@ jobs:
           ref: gh-pages
           path: pages
 
-      - name: Construir no repositório publicado
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - name: Baixar bundles Flatpak
+        uses: actions/download-artifact@v8
         with:
-          arch: x86_64
-          manifest-path: flatpak/io.github.edes_neves.NavePro.yaml
-          repo-dir: pages
-          build-bundle: false
-          upload-artifact: false
-          cache: false
+          pattern: NavePro-flatpak-*
+          path: bundles
+          merge-multiple: true
+
+      - name: Importar bundles no repositório publicado
+        run: |
+          # O checkout do gh-pages não traz refs/remotes; o ostree precisa dela.
+          mkdir -p "$GITHUB_WORKSPACE/pages/refs/remotes"
+          flatpak build-import-bundle "$GITHUB_WORKSPACE/pages" \
+            "$GITHUB_WORKSPACE/bundles/NavePro-x86_64.flatpak"
+          flatpak build-import-bundle "$GITHUB_WORKSPACE/pages" \
+            "$GITHUB_WORKSPACE/bundles/NavePro-aarch64.flatpak"
 
       - name: Atualizar metadados do repositório (appstream)
         run: |
-          # --generate-static-deltas lista refs/remotes; o checkout do gh-pages
-          # não traz essa pasta (o build local precisava do mesmo mkdir).
-          mkdir -p "$GITHUB_WORKSPACE/pages/refs/remotes"
-          flatpak build-update-repo --generate-static-deltas "$GITHUB_WORKSPACE/pages"
+          # O build-update-repo já atualiza o ramo appstream dos dois arcos.
+          flatpak build-update-repo --generate-static-deltas \
+            "$GITHUB_WORKSPACE/pages"
 
       - name: Publicar no branch gh-pages
         run: |
