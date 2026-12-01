@@ -35,6 +35,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.4.9" date="2026-12-01">
+      <description>
+        <ul>
+          <li>Prévia da projeção: a janela agora abre também para vídeos tocados pela busca do painel principal, sem depender da Ordem de Projeção</li>
+          <li>Caixa "Ocultar janela do vídeo" no painel principal e na Ordem, com o mesmo estado nas duas janelas</li>
+          <li>Prévia no Flatpak: sincronia e pausa corrigidas com IPC em ~/.navepro e pidfile próprio, sem conflitar com o mpv do telão</li>
+          <li>Licença: o teste de 30 dias não reinicia mais quando o ID da máquina muda entre pacotes, runtime ou atualização</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.4.8" date="2026-11-30">
       <description>
         <ul>

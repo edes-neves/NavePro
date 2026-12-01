@@ -557,6 +557,19 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ## 📜 Histórico recente
 
+### 2.4.9
+
+- **Prévia da projeção na busca do painel**: a janela de prévia do vídeo
+  agora abre também para mídias tocadas pela busca do painel principal, sem
+  depender da Ordem de Projeção aberta.
+- **Ocultar janela do vídeo no painel**: a caixa está no painel principal e
+  na Ordem, compartilhando o mesmo estado entre as duas janelas.
+- **Prévia no Flatpak**: corrige a sincronia e a propagação de pausa quando
+  o mpv roda no host, usando o IPC em `~/.navepro` e um pidfile próprio
+  (sem conflitar com o mpv do telão).
+- **Licença/teste de 30 dias**: o período de teste não reinicia mais quando
+  o ID da máquina muda entre pacotes, runtime ou atualização.
+
 ### 2.4.8
 
 - **Prévia da projeção no PC — janela independente**: ao reproduzir um vídeo
