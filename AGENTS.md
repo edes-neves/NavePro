@@ -194,11 +194,17 @@ icones/                    # PNGs dos botões (fallback; gerados por gerar_icone
 - **Prévia da projeção no PC (`navepro/ui/visor_midia.py`):** usa uma segunda
   instância do mpv embutida por `--wid` (muda, IPC próprio) e acompanha a posição
   do player do telão; a janela abre em `_VISOR_LARGURA`×`_VISOR_ALTURA` no canto
-  inferior direito e deve ficar acima das demais janelas do NavePro. Como o
-  Ubuntu 26.04 ignora o `-topmost` do Tk, há um fallback por `bind_all` +
-  `wm stackorder` enquanto o app está ativo. F11/duplo clique alternam a tela
-  cheia; `_habilitar_maximizar_janela(..., atalho_f11=False)` deixa o F11 livre.
-  `tests/test_visor_midia.py` cobre geometria, comando do mpv e integração.
+  inferior direito e deve ficar acima das demais janelas do NavePro. O
+  acompanhamento é do **aplicativo inteiro** (`iniciar_visor_midia(None)` no
+  `NavePro.py`, chamada idempotente): a prévia abre para vídeos vindos da Ordem
+  ou da busca do painel e **não** fecha ao fechar a Ordem. Só vídeos têm prévia
+  (áudio não tem imagem). A caixa **“Ocultar janela do vídeo”** existe no painel
+  principal e na Ordem; as duas usam a mesma `BooleanVar` via
+  `_var_oculto_visor()`. Como o Ubuntu 26.04 ignora o `-topmost` do Tk, há um
+  fallback por `bind_all` + `wm stackorder` enquanto o app está ativo. F11/duplo
+  clique alternam a tela cheia; `_habilitar_maximizar_janela(...,
+  atalho_f11=False)` deixa o F11 livre. `tests/test_visor_midia.py` cobre
+  geometria, comando do mpv e integração.
 - **Players no Windows:** o **VLC não pode** ser reposicionado/redimensionado por
   código (`direct3d11` faz a janela crescer sem parar); usar `--fullscreen --qt-fullscreen-screennumber=<n>`.
   mpv/SMPlayer abrem sem `--fullscreen` e são posicionados via Win32.

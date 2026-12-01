@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Testes do visor de mídia do PC (prévia do vídeo na Ordem de Projeção).
+"""Testes do visor de mídia do PC (prévia do vídeo do NavePro).
 
 A janela embute uma segunda instância do mpv pelo `--wid` do Tk, sem áudio,
 e acompanha posição/pausa do player do telão. Ela abre em 400x300 no canto
 inferior direito do monitor do operador, é uma janela normal e independente
 (com minimizar nativo) e fica sempre por cima de todas as janelas do NavePro.
 F11 e duplo clique alternam a tela cheia (Esc/F11 voltam).
-A Ordem tem uma caixa para ocultá-la. Aqui ficam os invariantes que não
-dependem de abrir uma tela de verdade (geometria, comando do mpv e a
-integração).
+A Ordem e o painel principal têm uma caixa para ocultá-la. Aqui ficam os
+invariantes que não dependem de abrir uma tela de verdade (geometria,
+comando do mpv e a integração).
 """
 
 import ast
@@ -250,9 +250,31 @@ _src_ordem = open(os.path.join(RAIZ, "navepro", "ui",
                                "janela_ordem_servico.py"),
                   encoding="utf-8").read()
 _src_app = open(os.path.join(RAIZ, "NavePro.py"), encoding="utf-8").read()
+_src_painel = open(os.path.join(RAIZ, "navepro", "ui", "painel.py"),
+                   encoding="utf-8").read()
 checar("a Ordem de Projeção inicia o visor ao abrir",
       "iniciar_visor(janela)" in _src_ordem
       and '"iniciar_visor_midia"' in _src_ordem)
+checar("o aplicativo inicia o visor fora da Ordem (busca do painel)",
+      "iniciar_visor_midia(None)" in _src_app)
+checar("iniciar o visor é idempotente (não reinicia a prévia)",
+      "_visor_midia_ativo" in _fonte_metodo("iniciar_visor_midia"))
+checar("o visor abre sem depender de uma janela Ordem",
+      "ordem is None" not in _fonte_metodo("_criar_visor_midia"))
+_ns_viva = {"tk": types.SimpleNamespace(TclError=Exception)}
+exec(compile(ast.parse(_fonte_metodo("_ordem_visor_viva")),
+             "<_ordem_visor_viva>", "exec"), _ns_viva)  # noqa: S102
+_obj_viva = types.SimpleNamespace(_visor_midia_ordem=None)
+_obj_viva._ordem_visor_viva = types.MethodType(
+    _ns_viva["_ordem_visor_viva"], _obj_viva)
+checar("a prévia sobrevive ao fechamento da Ordem (modo aplicativo)",
+      _obj_viva._ordem_visor_viva() is True)
+checar("o painel principal tem a caixa para ocultar a janela do vídeo",
+      'text="Ocultar janela do vídeo"' in _src_painel
+      and "_alternar_visor_midia_oculto_checkbox" in _src_painel)
+checar("as duas caixas compartilham a BooleanVar de ocultação",
+      "_var_oculto_visor()" in _src_painel
+      and "_var_oculto_visor()" in _src_ordem)
 checar("AppInterface herda o VisorMidiaMixin",
       "VisorMidiaMixin" in _src_app)
 checar("o encerramento do app fecha o visor",

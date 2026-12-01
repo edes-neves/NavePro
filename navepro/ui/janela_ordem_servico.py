@@ -395,7 +395,9 @@ class JanelaOrdemServicoMixin:
         chk_manter._navepro_var = manter_videos_var
         chk_manter.pack(anchor='w', padx=8, pady=(4, 0))
 
-        ocultar_visor_var = tk.BooleanVar(value=False)
+        # Mesma variável do painel principal: as duas caixas "Ocultar janela
+        # do vídeo" mostram e controlam o mesmo estado.
+        ocultar_visor_var = self._var_oculto_visor()
 
         def _alternar_ocultar_visor() -> None:
             definir = getattr(self, "definir_visor_midia_oculto", None)

@@ -494,6 +494,12 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             pass
 
         self.criar_widgets()
+        # A prévia do vídeo no PC agora acompanha o aplicativo inteiro: abre
+        # tanto para vídeos da Ordem de Projeção quanto para os tocados pela
+        # busca do painel principal. Iniciar aqui (fora da Ordem) mantém a
+        # janela viva mesmo quando a Ordem não está aberta.
+        if hasattr(self, "iniciar_visor_midia"):
+            self.iniciar_visor_midia(None)
         self.atualizar_relogio()
 
         # Aplica o tema (claro/escuro) lido do config logo após criar a UI,

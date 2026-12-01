@@ -11,8 +11,9 @@ Ordem. Ele usa `-topmost`: fica sempre por cima de TODAS as janelas do
 NavePro (e das demais aplicações), mesmo quando o foco está em outra janela.
 
 F11 (com o visor em foco) e duplo clique alternam tela cheia; F11 de novo
-ou Esc voltam ao tamanho normal. A opção "Ocultar janela do vídeo" na Ordem
-esconde o visor e impede que ele reabra até a opção ser desmarcada.
+ou Esc voltam ao tamanho normal. A opção "Ocultar janela do vídeo" (na Ordem
+de Projeção e no painel principal) esconde o visor e impede que ele reabra
+até a opção ser desmarcada.
 
 O vídeo é renderizado por uma SEGUNDA instância do mpv embutida no Tk pelo
 `--wid` (nenhum áudio e nenhum controle sobre o player do telão). O processo
@@ -435,13 +436,26 @@ class _VisorMpv:
 
 
 class VisorMidiaMixin:
-    """Janela independente de prévia do vídeo da Ordem de Projeção."""
+    """Janela independente de prévia do vídeo do NavePro.
 
-    def iniciar_visor_midia(self, ordem_janela) -> None:
-        """Acompanha a reprodução enquanto a janela Ordem estiver aberta."""
+    O acompanhamento é do aplicativo inteiro (não de uma janela específica):
+    a prévia abre sempre que houver um vídeo em reprodução, venha ele da
+    Ordem de Projeção ou da busca do painel principal.
+    """
+
+    def iniciar_visor_midia(self, ordem_janela=None) -> None:
+        """Liga o acompanhamento da reprodução (uma única vez por execução).
+
+        ``ordem_janela`` é aceito por compatibilidade com a Ordem de Projeção;
+        a prévia agora vive enquanto o aplicativo estiver aberto, então abrir
+        ou fechar a Ordem não a encerra.
+        """
         if getattr(self, "_shutting_down", False):
             return
+        if getattr(self, "_visor_midia_ativo", False):
+            return
         self._encerrar_visor_midia()
+        self._visor_midia_ativo = True
         self._visor_midia_ordem = ordem_janela
         self._visor_midia_janela = None
         self._visor_midia_palco = None
@@ -449,7 +463,12 @@ class VisorMidiaMixin:
         self._visor_midia_arquivo = ""
         self._visor_midia_titulo = ""
         self._visor_midia_oculto = False
-        self._visor_midia_oculto_usuario = False
+        var_oculto = getattr(self, "_visor_midia_oculto_var", None)
+        try:
+            self._visor_midia_oculto_usuario = bool(
+                var_oculto.get()) if var_oculto is not None else False
+        except tk.TclError:
+            self._visor_midia_oculto_usuario = False
         self._visor_midia_tela_cheia = False
         self._visor_midia_geo_antes_fs = ""
         self._visor_midia_pausado = False
@@ -464,15 +483,16 @@ class VisorMidiaMixin:
         self._visor_midia_alternar_max = None
         self._visor_midia_btn_max = None
         self._visor_midia_btn_min = None
-        try:
-            ordem_janela.update_idletasks()
-        except tk.TclError:
-            pass
-        try:
-            self._visor_midia_bind_destroy = ordem_janela.bind(
-                "<Destroy>", self._ao_destruir_ordem_visor, add="+")
-        except tk.TclError:
-            pass
+        if ordem_janela is not None:
+            try:
+                ordem_janela.update_idletasks()
+            except tk.TclError:
+                pass
+            try:
+                self._visor_midia_bind_destroy = ordem_janela.bind(
+                    "<Destroy>", self._ao_destruir_ordem_visor, add="+")
+            except tk.TclError:
+                pass
         # `-topmost` sozinho não é honrado por alguns WMs (Ubuntu 26.04).
         # Em cada clique/foco em qualquer janela do NavePro, reergue o visor.
         if not getattr(self, "_visor_midia_bind_all_ativo", False):
@@ -486,6 +506,21 @@ class VisorMidiaMixin:
                 pass
         self._agendar_visor_midia(0)
 
+    def _var_oculto_visor(self):
+        """BooleanVar compartilhada pelas caixas "Ocultar janela do vídeo"."""
+        var = getattr(self, "_visor_midia_oculto_var", None)
+        if var is None:
+            var = tk.BooleanVar(
+                master=getattr(self, "root", None),
+                value=bool(getattr(self, "_visor_midia_oculto_usuario",
+                                  False)))
+            self._visor_midia_oculto_var = var
+        return var
+
+    def _alternar_visor_midia_oculto_checkbox(self) -> None:
+        var = self._var_oculto_visor()
+        self.definir_visor_midia_oculto(bool(var.get()))
+
     def _ao_destruir_ordem_visor(self, event=None) -> None:
         if event is not None and event.widget is not self._visor_midia_ordem:
             return
@@ -494,7 +529,8 @@ class VisorMidiaMixin:
     def _ordem_visor_viva(self) -> bool:
         ordem = getattr(self, "_visor_midia_ordem", None)
         if ordem is None:
-            return False
+            # Modo aplicativo: a prévia acompanha o NavePro, não uma janela.
+            return True
         try:
             return bool(ordem.winfo_exists())
         except tk.TclError:
@@ -536,8 +572,9 @@ class VisorMidiaMixin:
             self._encerrar_visor_midia()
             return
         if getattr(self, "_visor_midia_oculto_usuario", False):
-            # Caixa "Ocultar janela do vídeo" marcada na Ordem de Projeção:
-            # encerra a prévia (e o mpv) enquanto a opção estiver ativa.
+            # Caixa "Ocultar janela do vídeo" marcada (painel ou Ordem de
+            # Projeção): encerra a prévia (e o mpv) enquanto a opção estiver
+            # ativa.
             if getattr(self, "_visor_midia_janela", None) is not None:
                 self._destruir_visor_midia()
             self._visor_midia_arquivo = ""
@@ -575,9 +612,6 @@ class VisorMidiaMixin:
         self._agendar_visor_midia()
 
     def _criar_visor_midia(self) -> None:
-        ordem = getattr(self, "_visor_midia_ordem", None)
-        if ordem is None:
-            return
         try:
             # Janela normal (minimiza/maximiza de verdade). Fica sempre por
             # cima de TODAS as janelas do NavePro via `-topmost`.
@@ -753,11 +787,13 @@ class VisorMidiaMixin:
         except Exception:
             area = None
         if not area:
-            ordem = getattr(self, "_visor_midia_ordem", None)
-            if ordem is not None:
+            base = getattr(self, "_visor_midia_ordem", None)
+            if base is None:
+                base = getattr(self, "root", None)
+            if base is not None:
                 try:
-                    area = (ordem.winfo_rootx(), ordem.winfo_rooty(),
-                            ordem.winfo_width(), ordem.winfo_height())
+                    area = (base.winfo_rootx(), base.winfo_rooty(),
+                            base.winfo_width(), base.winfo_height())
                 except tk.TclError:
                     area = None
         if not area:
@@ -876,6 +912,14 @@ class VisorMidiaMixin:
         if getattr(self, "_shutting_down", False):
             return
         self._visor_midia_oculto_usuario = bool(oculto)
+        var = getattr(self, "_visor_midia_oculto_var", None)
+        if var is not None:
+            try:
+                var.set(bool(oculto))
+            except tk.TclError:
+                pass
+        if not getattr(self, "_visor_midia_ativo", False):
+            return
         self._visor_midia_oculto = False
         self._visor_midia_arquivo = ""
         if oculto:
@@ -1078,4 +1122,5 @@ class VisorMidiaMixin:
             except tk.TclError:
                 pass
         self._visor_midia_ordem = None
+        self._visor_midia_ativo = False
         self._destruir_visor_midia()

@@ -205,6 +205,26 @@ class PainelMixin:
             font=("Arial", 11),
             cursor='hand2'
         ).pack(side='left', padx=(5, 10))
+
+        # A prévia do vídeo (visor do PC) acompanha a reprodução venha ela da
+        # Ordem de Projeção ou desta busca. A caixa usa a MESMA BooleanVar da
+        # Ordem, então marcar/desmarcar em uma janela reflete na outra.
+        ocultar_visor_var = self._var_oculto_visor()
+        chk_ocultar_visor = tk.Checkbutton(
+            busca_frame,
+            text="Ocultar janela do vídeo",
+            variable=ocultar_visor_var,
+            command=self._alternar_visor_midia_oculto_checkbox,
+            bg='#161b22',
+            fg='#c9d1d9',
+            selectcolor='#6e40c9',
+            activebackground='#161b22',
+            activeforeground='#f0c040',
+            font=("Arial", 10),
+            cursor='hand2'
+        )
+        chk_ocultar_visor._navepro_var = ocultar_visor_var
+        chk_ocultar_visor.pack(side='left', padx=(0, 10))
         _criar_faixa_secao(busca_frame, topo=False)
 
         # Separador
