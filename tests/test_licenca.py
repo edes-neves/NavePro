@@ -168,6 +168,15 @@ def _rodar() -> int:
                    and lm.status_licenca()["dias_restantes"] == lm.DIAS_TESTE
                    and not lm.modo_demonstracao(), motivo)
 
+            _gravar_teste(trial, "AAAA1111AAAA1111", inicio_dias=10)
+            registro, hoje_reg = lm._registro_teste_atual("BBBB2222BBBB2222")
+            checar("mudar o ID da máquina (atualização) não reinicia o teste",
+                   registro["inicio"] == (
+                       dt.date.today() - dt.timedelta(days=10)).isoformat()
+                   and lm._dias_restantes_teste(registro, hoje_reg)
+                   == lm.DIAS_TESTE - 10,
+                   repr((registro.get("inicio"), hoje_reg.isoformat())))
+
             _gravar_teste(trial, mid, inicio_dias=lm.DIAS_TESTE)
             ok, motivo, _ = lm.verificar_licenca(consultar_lista_negra=False)
             checar("após 30 dias → modo demonstração",

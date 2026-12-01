@@ -17,6 +17,8 @@ import socket
 import sys
 import tempfile
 import threading
+import time
+import types
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(_AQUI)
@@ -46,6 +48,16 @@ def _executar(nome: str, ns: dict | None = None) -> dict:
     codigo = ast.get_source_segment(_SRC, _FUNCS[nome])
     exec(compile(ast.parse(codigo), f"<{nome}>", "exec"), ns)  # noqa: S102
     return ns
+
+
+def _fonte_metodo(nome: str) -> str:
+    for no in _TREE.body:
+        if isinstance(no, ast.ClassDef) and no.name == "VisorMidiaMixin":
+            for filho in no.body:
+                if (isinstance(filho, ast.FunctionDef)
+                        and filho.name == nome):
+                    return ast.get_source_segment(_SRC, filho)
+    raise AssertionError(f"método {nome} não encontrado")
 
 
 # ── 1. Geometria inicial: 400x300 no canto inferior direito ──────────
@@ -97,6 +109,101 @@ checar("Windows usa named pipe",
       _caminho(True, 1).startswith("\\\\.\\pipe\\navepro-visor-"))
 checar("Linux usa unix socket na pasta temporária",
       _caminho(False, 1).endswith(".sock"))
+pasta_host = os.path.join(tempfile.gettempdir(), "navepro-pasta-host")
+checar("IPC pode usar pasta compartilhada com o host (Flatpak)",
+      os.path.dirname(_caminho(False, 1, pasta_host)) == pasta_host
+      and _caminho(False, 1, pasta_host).endswith(".sock"))
+
+# ── 3.1. Pausa/continuar do telão propaga para a prévia ──────────────
+_ns_sync = {
+    "time": time,
+    "log": types.SimpleNamespace(
+        warning=lambda *a, **k: None, info=lambda *a, **k: None,
+        exception=lambda *a, **k: None),
+    "_VISOR_SYNC_S": 0.45,
+    "_VISOR_DESVIO_SEEK": 0.25,
+    "_VISOR_DESVIO_FINO": 0.06,
+    "_VISOR_VEL_LENTA": 0.9,
+    "_VISOR_VEL_RAPIDA": 1.1,
+}
+for _nome_metodo in ("_sincronizar_visor_midia",
+                     "_aplicar_velocidade_visor"):
+    _codigo = _fonte_metodo(_nome_metodo)
+    exec(compile(ast.parse(_codigo), f"<{_nome_metodo}>", "exec"),
+         _ns_sync)  # noqa: S102
+
+
+class _VisorFake:
+    def __init__(self, posicao=0.0):
+        self.posicao_valor = posicao
+        self.pausas = []
+        self.buscas = []
+        self.velocidades = []
+
+    def vivo(self):
+        return True
+
+    def pausar(self, pausado):
+        self.pausas.append(pausado)
+        return True
+
+    def posicao(self):
+        return self.posicao_valor
+
+    def buscar(self, posicao):
+        self.buscas.append(posicao)
+
+    def definir_velocidade(self, velocidade):
+        self.velocidades.append(velocidade)
+        return True
+
+    def mensagem_erro(self):
+        return ""
+
+
+class _PlayerFake:
+    def __init__(self, pausado=False, tempo=0.0):
+        self.is_paused = pausado
+        self.tempo = tempo
+
+    def obter_tempo_decorrido(self):
+        return self.tempo
+
+
+def _objeto_sync(visor, player):
+    obj = types.SimpleNamespace(
+        _visor_midia_mpv=visor,
+        _visor_midia_pausado=False,
+        _visor_midia_ultimo_sync=0.0,
+        _visor_midia_velocidade=1.0,
+        player=player)
+    obj._sincronizar_visor_midia = types.MethodType(
+        _ns_sync["_sincronizar_visor_midia"], obj)
+    obj._aplicar_velocidade_visor = types.MethodType(
+        _ns_sync["_aplicar_velocidade_visor"], obj)
+    return obj
+
+
+_visor_pausa = _VisorFake(posicao=30.0)
+_objeto_sync(_visor_pausa, _PlayerFake(pausado=True, tempo=30.0)) \
+    ._sincronizar_visor_midia(forcar=True)
+checar("pausa do telão também pausa a prévia",
+      _visor_pausa.pausas == [True] and not _visor_pausa.buscas,
+      repr((_visor_pausa.pausas, _visor_pausa.buscas)))
+
+_visor_retoma = _VisorFake(posicao=30.0)
+_obj_retoma = _objeto_sync(_visor_retoma, _PlayerFake(pausado=False,
+                                                     tempo=30.0))
+_obj_retoma._visor_midia_pausado = True
+_obj_retoma._sincronizar_visor_midia(forcar=True)
+checar("retomar o telão também retoma a prévia",
+      _visor_retoma.pausas == [False], repr(_visor_retoma.pausas))
+
+_visor_desvio = _VisorFake(posicao=40.0)
+_objeto_sync(_visor_desvio, _PlayerFake(pausado=False, tempo=30.0)) \
+    ._sincronizar_visor_midia(forcar=True)
+checar("desvio grande continua alinhando a prévia ao telão",
+      _visor_desvio.buscas == [30.0], repr(_visor_desvio.buscas))
 
 # ── 4. Cliente IPC do unix socket (protocolo JSON do mpv) ────────────
 if not sys.platform.startswith("win"):
@@ -181,6 +288,16 @@ checar("sincronia fina: corrige desvio por seek ou velocidade",
       "_VISOR_DESVIO_SEEK" in _SRC and "_VISOR_DESVIO_FINO" in _SRC
       and "definir_velocidade" in _SRC
       and "_aplicar_velocidade_visor" in _SRC)
+checar("no Flatpak o IPC fica em ~/.navepro (visível também no host)",
+      "_eh_flatpak()" in _SRC and "DATA_USER_DIR" in _SRC)
+checar("a prévia no Flatpak não sobrescreve o pidfile do telão",
+      "NAVEPRO_MPV_PIDFILE" in _SRC and "mpv-host-visor.pid" in _SRC)
+for _wrapper in (os.path.join(RAIZ, "flatpak", "mpv-host"),
+                 os.path.join(RAIZ, "flatpak", "flathub", "mpv-host")):
+    _src_wrapper = open(_wrapper, encoding="utf-8").read()
+    checar(f"shim mpv-host aceita pidfile próprio ({os.path.basename(_wrapper)})",
+          'NAVEPRO_MPV_PIDFILE' in _src_wrapper
+          and 'echo $$ > "$1"' in _src_wrapper)
 checar("a posição do visor é comparada no mesmo instante da do telão",
       "fim - inicio" in _SRC and "time.monotonic()" in _SRC)
 checar("o F11 do visor é tela cheia (não o maximizar da Ordem)",

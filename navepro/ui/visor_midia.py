@@ -35,10 +35,12 @@ import tkinter as tk
 
 from navepro.core.ambiente import (
     _ambiente_sem_appimage,
+    _eh_flatpak,
     _eh_wayland,
     _eh_windows,
 )
 from navepro.core.log import get_logger
+from navepro.core.paths import DATA_USER_DIR
 from navepro.core.player import ClienteMpvIpc, localizar_executavel
 from navepro.core.textos import detectar_tipo_arquivo
 from navepro.core.util_tk import _habilitar_maximizar_janela
@@ -84,11 +86,19 @@ def _geometria_visor(area: tuple[int, int, int, int]
     return (x, y, w, h)
 
 
-def _caminho_ipc_visor(windows: bool, indice: int) -> str:
-    """Caminho único do IPC do mpv do visor (named pipe ou unix socket)."""
+def _caminho_ipc_visor(windows: bool, indice: int,
+                       pasta: str | None = None) -> str:
+    """Caminho único do IPC do mpv do visor (named pipe ou unix socket).
+
+    ``pasta`` permite escolher um diretório compartilhado com o host. No
+    Flatpak o ``/tmp`` é privado do sandbox e o mpv do visor roda no HOST
+    (via ``flatpak-spawn``); o socket precisa ficar em ``~/.navepro``, que o
+    manifesto expõe nos dois lados. Sem ``pasta``, usa a pasta temporária.
+    """
     if windows:
         return f"\\\\.\\pipe\\navepro-visor-{os.getpid()}-{indice}"
-    return os.path.join(tempfile.gettempdir(),
+    pasta = pasta or tempfile.gettempdir()
+    return os.path.join(pasta,
                         f"navepro-visor-{os.getpid()}-{indice}.sock")
 
 
@@ -259,18 +269,30 @@ class _VisorMpv:
             return False
         windows = _eh_windows()
         indice = next(_CONTADOR_IPC)
-        self._ipc_caminho = _caminho_ipc_visor(windows, indice)
+        # No Flatpak o mpv é lançado no host: um socket em /tmp (privado do
+        # sandbox) nunca conectaria, e a prévia ficaria sem sincronia.
+        es_flatpak = not windows and _eh_flatpak()
+        pasta_ipc = DATA_USER_DIR if es_flatpak else None
+        self._ipc_caminho = _caminho_ipc_visor(windows, indice, pasta_ipc)
         cmd = _montar_comando_visor(
             self.executavel, self.wid, self._ipc_caminho, self.arquivo,
             self.posicao_inicial, self.pausado_inicial,
             wayland=(not windows and _eh_wayland()))
+        env = _ambiente_sem_appimage()
+        if es_flatpak:
+            # O shim mpv-host grava o PID do player em ~/.navepro/<nome>.pid.
+            # A prévia usa um arquivo próprio para não sobrescrever o
+            # mpv-host.pid do telão (o pause/stop do telão lê esse arquivo e
+            # passaria a mirar no mpv da prévia).
+            env["NAVEPRO_MPV_PIDFILE"] = os.path.join(
+                DATA_USER_DIR, "mpv-host-visor.pid")
         try:
             self._process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
-                env=_ambiente_sem_appimage(),
+                env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as exc:
             self.erro = f"Não foi possível abrir o mpv da prévia: {exc}"

@@ -13,15 +13,19 @@
 # smplayer-host), para o vídeo parar.
 set +e
 
-PIDFILE="$HOME/.navepro/mpv-host.pid"
+# O telão e a prévia ("Prévia da projeção") rodam mpv separados. O telão usa
+# ~/.navepro/mpv-host.pid, lido pelo pause/stop do MediaPlayer; a prévia passa
+# NAVEPRO_MPV_PIDFILE para gravar em outro arquivo e NÃO sobrescrever o do
+# telão (senão o pause mirava o mpv errado).
+PIDFILE="${NAVEPRO_MPV_PIDFILE:-$HOME/.navepro/mpv-host.pid}"
 rm -f "$PIDFILE"
 
 # Dispara o mpv no host. O `$$` do host-shell vira o PID do mpv após o exec;
 # anotamos esse PID no pidfile (mesmo caminho no host e aqui). `_` é o $0 do
-# shell; "$@" (os argumentos reais do NavePro) ficam em $1...
+# shell; "$PIDFILE" vira $1 e "$@" (os argumentos reais do NavePro) vêm depois.
 flatpak-spawn --host /bin/sh -c \
-  'echo $$ > "$HOME/.navepro/mpv-host.pid"; exec mpv "$@"' \
-  _ "$@" &
+  'echo $$ > "$1"; shift; exec mpv "$@"' \
+  _ "$PIDFILE" "$@" &
 BROKER_PID=$!
 
 _kill_host_player() {

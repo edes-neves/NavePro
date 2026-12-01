@@ -232,13 +232,14 @@ def _registro_teste_atual(machine_id: str) -> tuple[dict, _dt.date]:
     """Lê/cria o início do teste e devolve o registro + data efetiva.
 
     O relógio não pode voltar e aumentar o teste: se a data do sistema for
-    anterior à última verificação, usamos a última data vista.
+    anterior à última verificação, usamos a última data vista. O ``inicio``
+    também não é reiniciado quando o ID da máquina muda (pacote/runtime): a
+    data original é preservada para a atualização não renovar o teste.
     """
     dados = _ler_registro_teste()
     hoje = _dt.date.today()
     inicio = _data_registro(dados.get("inicio"))
-    if (not dados or dados.get("machine_id") != machine_id
-            or inicio is None):
+    if not dados or inicio is None:
         dados = {
             "machine_id": machine_id,
             "inicio": hoje.isoformat(),
@@ -246,6 +247,13 @@ def _registro_teste_atual(machine_id: str) -> tuple[dict, _dt.date]:
             "bloqueado": False,
         }
     else:
+        # NÃO reinicia o teste quando o ID da máquina muda. O ID combina
+        # dados do ambiente/plataforma e pode variar entre pacotes (Flatpak
+        # x AppImage/.exe) ou entre versões de runtime — o que reiniciava o
+        # teste de 30 dias a cada atualização. Mantém o início original e
+        # apenas atualiza o ID atual (usado na lista negra).
+        if dados.get("machine_id") != machine_id:
+            log.info("ID de máquina mudou; mantendo o início do teste.")
         ultima = _data_registro(dados.get("ultima_verificacao")) or inicio
         if hoje < ultima:
             hoje = ultima
