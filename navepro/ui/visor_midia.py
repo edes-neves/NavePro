@@ -2,9 +2,11 @@
 
 Replica no PC o painel que o controle remoto mostra na aba "Projeção": uma
 janela independente com o vídeo em reprodução (mudo), Play/Pause, Parar,
-maximizar, minimizar, tela cheia e fechar. Ela abre em 400x300 no canto
-inferior direito do monitor do operador, mas não fica presa a nada: pode ser
-movida, redimensionada, maximizada ou minimizada como qualquer janela.
+maximizar, minimizar, tela cheia e fechar. Ela abre por padrão maximizada,
+ocupando a área disponível do monitor do operador; o botão ⛶ (Restaurar)
+devolve o tamanho pequeno anterior (400x300 no canto inferior direito). Não
+fica presa a nada: pode ser movida, redimensionada, maximizada ou minimizada
+como qualquer janela.
 
 O visor é uma janela normal (com botão nativo de minimizar), independente da
 Ordem. Ele usa `-topmost`: fica sempre por cima de TODAS as janelas do
@@ -690,11 +692,36 @@ class VisorMidiaMixin:
         self._visor_midia_alternar_max = _habilitar_maximizar_janela(
             janela, area=area, atalho_f11=False,
             ao_mudar_estado=self._ao_mudar_estado_max_visor)
+        # Abre por padrão ocupando a área disponível do monitor do operador.
+        # O helper acima já guardou a geometria pequena (400x300 no canto
+        # inferior direito) antes de maximizar, então o botão ⛶ (agora
+        # "Restaurar") leva de volta a esse tamanho — o padrão anterior.
+        # Só maximiza quando a área do monitor é conhecida: no multi-monitor,
+        # maximizar "pela tela virtual" cobriria também o telão.
+        if area:
+            self._maximizar_visor_inicial()
         self._aplicar_topmost_visor(janela)
         try:
             janela.lift()
         except tk.TclError:
             pass
+
+    def _maximizar_visor_inicial(self) -> None:
+        """Maximiza o visor logo ao abrir (ocupa a área do monitor).
+
+        Usa o mesmo alternador do botão ⛶ para reaproveitar o mecanismo já
+        testado de maximizar/restaurar (inclusive o fallback por geometria em
+        WMs que ignoram ``-zoomed``). Como a janela acabou de ser posicionada
+        em 400x300, o alternador salva esse tamanho e maximiza; o "Restaurar"
+        volta para ele.
+        """
+        alternar = getattr(self, "_visor_midia_alternar_max", None)
+        if not callable(alternar):
+            return
+        try:
+            alternar()
+        except Exception:
+            log.exception("Falha ao maximizar o visor de mídia ao abrir.")
 
     def _aplicar_topmost_visor(self, janela=None) -> None:
         """Mantém a prévia acima de todas as janelas do NavePro."""
