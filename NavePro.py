@@ -75,7 +75,7 @@ from navepro.core.mediaplayer import MediaPlayer
 from navepro.core.monitores import (
     _escolher_monitor_painel,
     _escolher_monitor_telao,
-    _indice_projecao_do_config,
+    _indices_projecao_do_config,
     _monitor_por_indice,
     get_monitors_config,
 )
@@ -393,8 +393,10 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         # TelaoWindow (_escolher_monitor_telao: o monitor NÃO primário) — o
         # vídeo abre onde a projeção Tk já aparece, independente da ordem da
         # lista.
-        self.monitor_index: int | None = _indice_projecao_do_config(
+        self.monitores_projecao: list[int] = _indices_projecao_do_config(
             self.config_data)
+        self.monitor_index: int | None = (
+            self.monitores_projecao[0] if self.monitores_projecao else None)
         self.player_cmd: str = self.config_data.get("player", PLAYER_PADRAO)
         self.placeholder_busca: str = "Buscar música no [BD]"
         self.arquivos_encontrados: list[str] = []
@@ -434,7 +436,9 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         self._ultima_lista: list[str] = []  # para evitar redesenho desnecessário
 
         # Cria o player e o telão (rápido - só cria as janelas Tk)
-        self.player = MediaPlayer(self.monitor_index, self.player_cmd)
+        self.player = MediaPlayer(
+            self.monitor_index, self.player_cmd,
+            projection_monitors=self.monitores_projecao)
         self.player.on_state_change = self.quando_midia_terminar
         self.player.on_track_change = self.quando_faixa_muda
         self.player.on_aviso = self.mostrar_aviso
@@ -1141,12 +1145,12 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             _indice_de(_monitor_por_indice(
                 monitors, self.config_data.get("monitor_operador")))
             or _indice_de(_escolher_monitor_painel(monitors)) or 1)
-        proj_atual = (
-            _indice_de(_monitor_por_indice(
-                monitors,
-                _indice_projecao_do_config(self.config_data)))
-            or _indice_de(_escolher_monitor_telao(monitors))
-            or len(monitors))
+        # Projeção pode ser em VÁRIOS monitores (checkboxes).
+        proj_atuais = set(_indices_projecao_do_config(self.config_data))
+        if not proj_atuais:
+            _padrao_proj = _indice_de(_escolher_monitor_telao(monitors))
+            if _padrao_proj:
+                proj_atuais = {_padrao_proj}
 
         tk.Label(parent, text=("Escolha onde abre a janela do operador e onde a "
                                "projeção é exibida. As mudanças valem ao "
@@ -1155,7 +1159,7 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                  justify='left', wraplength=520).pack(anchor='w', pady=(4, 12))
 
         var_op = tk.IntVar(value=int(op_atual))
-        var_proj = tk.IntVar(value=int(proj_atual))
+        vars_proj: dict[int, tk.BooleanVar] = {}
         grade = tk.Frame(parent, bg='#0d1117')
         grade.pack(fill='x')
         for col, (txt, pad) in enumerate((("Monitor", (0, 16)),
@@ -1173,7 +1177,9 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             tk.Radiobutton(grade, variable=var_op, value=i, bg='#0d1117',
                            activebackground='#0d1117', selectcolor='#21262d',
                            cursor='hand2').grid(row=i, column=1, pady=3)
-            tk.Radiobutton(grade, variable=var_proj, value=i, bg='#0d1117',
+            var_proj_i = tk.BooleanVar(value=(i in proj_atuais))
+            vars_proj[i] = var_proj_i
+            tk.Checkbutton(grade, variable=var_proj_i, bg='#0d1117',
                            activebackground='#0d1117', selectcolor='#21262d',
                            cursor='hand2').grid(row=i, column=2, pady=3)
 
@@ -1182,16 +1188,22 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         def _salvar() -> None:
             try:
                 op = int(var_op.get())
-                proj = int(var_proj.get())
             except (tk.TclError, ValueError):
                 return
-            if not (1 <= op <= len(monitors) and 1 <= proj <= len(monitors)):
+            proj_lista = [i for i in sorted(vars_proj) if vars_proj[i].get()]
+            if not (1 <= op <= len(monitors)):
+                return
+            if not proj_lista:
+                tkinter.messagebox.showwarning(
+                    "Monitores",
+                    "Selecione pelo menos um monitor de projeção.",
+                    parent=alvo_msg)
                 return
             self.config_data["monitor_operador"] = op
-            self.config_data["monitores_projecao"] = [proj]
+            self.config_data["monitores_projecao"] = proj_lista
             # Mantém a chave antiga coerente (lida por versões anteriores e
             # por integrações que ainda usem "monitor").
-            self.config_data["monitor"] = proj
+            self.config_data["monitor"] = proj_lista[0]
             try:
                 with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                     json.dump(self.config_data, f, indent=2,
@@ -1202,16 +1214,21 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                     "Monitores", "Não foi possível salvar a configuração.",
                     parent=alvo_msg)
                 return
+            try:
+                self.aplicar_config_monitores_agora(op, proj_lista)
+                _aplicado = True
+            except Exception:
+                log.exception("Falha ao aplicar a configuração de monitores.")
+                _aplicado = False
             aviso = ""
-            if op == proj:
-                aviso = ("\n\nAtenção: operador e projeção estão no mesmo "
-                         "monitor; a projeção em tela cheia pode cobrir o "
+            if op in proj_lista:
+                aviso = ("\n\nAtenção: o monitor do operador também está na "
+                         "projeção; a projeção em tela cheia pode cobrir o "
                          "painel do operador.")
+            _msg = ("Configuração salva e aplicada imediatamente." if _aplicado
+                    else "Configuração salva. Reinicie o NavePro para aplicar.")
             tkinter.messagebox.showinfo(
-                "Monitores",
-                ("Configuração salva. As janelas abrirão nos monitores "
-                 "escolhidos na próxima vez que o NavePro iniciar." + aviso),
-                parent=alvo_msg)
+                "Monitores", _msg + aviso, parent=alvo_msg)
             if janela_fechar is not None:
                 try:
                     janela_fechar.destroy()
@@ -1229,8 +1246,69 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             tk.Button(rodape, text="Cancelar", command=janela_fechar.destroy,
                       bg='#21262d', fg='#c9d1d9', activebackground='#6e40c9',
                       activeforeground='white', relief='flat', bd=0,
-                      font=("Arial", 11, "bold"), padx=18, pady=5,
-                      cursor='hand2').pack(side='right', padx=(0, 8))
+                       font=("Arial", 11, "bold"), padx=18, pady=5,
+                       cursor='hand2').pack(side='right', padx=(0, 8))
+
+    def aplicar_config_monitores_agora(self, op: int,
+                                       proj_lista: list[int]) -> None:
+        """Aplica IMEDIATAMENTE os monitores escolhidos (sem reiniciar).
+
+        Move a janela do operador para o monitor escolhido, recria o(s)
+        telão(ões) nos monitores de projeção e reaplica aparência/relógio. Se
+        houver vídeo tocando, ele é parado antes (o player externo fica preso
+        ao monitor da execução; recriar o telão durante o vídeo causaria
+        sobreposição).
+        """
+        if not proj_lista:
+            return
+        proj_lista = [int(i) for i in proj_lista]
+        try:
+            if getattr(self.player, "is_playing", False):
+                self.player.parar_agora()
+        except Exception:
+            pass
+        self.monitores_projecao = list(proj_lista)
+        self.monitor_index = proj_lista[0]
+        try:
+            self.player.projection_monitors = list(proj_lista)
+            self.player.monitor_index = proj_lista[0]
+        except Exception:
+            pass
+        # Recria o(s) telão(ões) nos novos monitores. _garantir_telao dispara
+        # o callback de recriação, que reaplica aparência/relógio/fundo.
+        telao = getattr(self.player, "telao", None)
+        if telao is not None:
+            try:
+                telao.fechar()
+            except Exception:
+                pass
+        try:
+            self.player.telao = None
+            self.player._garantir_telao()  # type: ignore[attr-defined]
+        except Exception:
+            log.exception("Falha ao recriar o telão ao aplicar monitores.")
+        self._mover_janela_operador(op)
+
+    def _mover_janela_operador(self, indice: int) -> None:
+        """Move (e maximiza) a janela do operador para o monitor indicado."""
+        monitors = get_monitors_config()
+        m = (_monitor_por_indice(monitors, indice)
+             or _escolher_monitor_painel(monitors))
+        if m is None:
+            return
+        self._monitor_geo = (m.width, m.height, m.x, m.y)
+        try:
+            if _eh_windows():
+                largura, altura = m.width, m.height
+            else:
+                largura = max(900, m.width - 40)
+                altura = max(620, m.height - 80)
+            self.root.state('normal')
+            self.root.geometry(f"{largura}x{altura}+{m.x}+{m.y}")
+            self.root.update_idletasks()
+            self.root.state('zoomed')
+        except tk.TclError:
+            pass
 
     def abrir_config_projecao_dialogo(self, parent=None,
                                       mostrar_cor_ref: bool = False) -> None:

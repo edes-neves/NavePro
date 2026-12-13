@@ -44,6 +44,7 @@ from navepro.core.player import (
     nome_pipe_mpv,
     posicionar_janela_player,
 )
+from navepro.core.telao_grupo import TelaoGrupo
 
 log = get_logger("mediaplayer")
 
@@ -182,7 +183,8 @@ class MediaPlayer:
 
     def __init__(self, monitor_index: int | None = None,
                  player_cmd: str = PLAYER_PADRAO,
-                 telao: TelaoWindow | None = None) -> None:  # noqa: F821
+                 telao: TelaoWindow | None = None,  # noqa: F821
+                 projection_monitors: list[int] | None = None) -> None:
         self.playlist: list[str] = []
         self.index: int = 0
         self.is_playing: bool = False
@@ -190,6 +192,13 @@ class MediaPlayer:
         self._process: subprocess.Popen | None = None
         self._process_lock: threading.Lock = threading.Lock()
         self.monitor_index: int | None = monitor_index
+        # Monitores de projeção (1-based). Com 2+ itens, o telão é espelhado
+        # nesses monitores (fachada TelaoGrupo); com 1 (ou vazio), o
+        # comportamento é exatamente o de sempre (um TelaoWindow).
+        self.projection_monitors: list[int] = list(projection_monitors or [])
+        if self.projection_monitors and monitor_index is None:
+            # O player de vídeo mira o primeiro monitor de projeção.
+            self.monitor_index = self.projection_monitors[0]
         self.player_cmd: str = player_cmd
         self.tempo_inicio: float | None = None
         self.tempo_acumulado: float = 0.0
@@ -255,8 +264,40 @@ class MediaPlayer:
         """Retorna o processo do player (somente leitura)."""
         return self._process
 
+    def _criar_teloes(self):
+        """Cria o(s) telão(ões) conforme os monitores de projeção.
+
+        Com 1 monitor (ou nenhum configurado), devolve um ``TelaoWindow``
+        comum — idêntico ao comportamento de sempre. Com 2+, cria um telão por
+        monitor e devolve um ``TelaoGrupo`` que espelha o conteúdo em todos.
+        """
+        indices = list(getattr(self, "projection_monitors", []) or [])
+        if not indices:
+            indices = [self.monitor_index]
+        prim_index = indices[0]
+        teloes = [telao_mod.TelaoWindow(prim_index)]
+        for indice in indices[1:]:
+            if indice == prim_index:
+                # Dois monitores iguais não fazem sentido para espelhar.
+                continue
+            try:
+                extra = telao_mod.TelaoWindow(indice)
+            except Exception as e:
+                log.warning("⚠️ Falha ao criar telão extra (monitor %s): %s",
+                            indice, e)
+                continue
+            try:
+                extra.root.lower()
+            except Exception:
+                pass
+            teloes.append(extra)
+        if len(teloes) == 1:
+            return teloes[0]
+        log.info("🖥️ Projeção espelhada em %d monitores.", len(teloes))
+        return TelaoGrupo(teloes)
+
     def _garantir_telao(self):  # noqa: F821
-        """Garante que o telão existe; recria se tiver sido fechado.
+        """Garante que o(s) telão(ões) existe(m); recria se fechado(s).
 
         O telão é um tk.Tk() separado e pode ser destruído em execução
         normal (Esc fora de projeção, Ctrl+Q ou X na janela TELÃO). Sem
@@ -268,7 +309,7 @@ class MediaPlayer:
             return telao
         log.info("🖥️ Telão fechado — recriando automaticamente...")
         try:
-            novo = telao_mod.TelaoWindow(self.monitor_index)
+            novo = self._criar_teloes()
         except Exception as e:
             log.warning(f"⚠️ Falha ao recriar telão: {e}")
             return telao if telao is not None else None

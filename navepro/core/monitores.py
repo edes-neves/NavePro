@@ -209,17 +209,17 @@ def _monitor_por_indice(monitors: list[MonitorInfo],
     return None
 
 
-def _indice_projecao_do_config(config) -> int | None:
-    """Índice (1-based) do monitor de projeção salvo no config.json.
+def _indices_projecao_do_config(config) -> list[int]:
+    """Índices (1-based) dos monitores de projeção salvos no config.json.
 
-    Prefere a lista nova ``monitores_projecao`` (usa o primeiro item válido;
-    o formato de lista já deixa o caminho aberto para projetar em vários
-    monitores no futuro). Aceita a chave antiga ``monitor`` para
-    compatibilidade. Devolve ``None`` quando não há escolha salva — aí vale o
-    padrão do telão (o monitor não-primário).
+    Lê a lista ``monitores_projecao`` (todos os itens válidos, sem repetir e
+    em ordem) e, para compatibilidade, aceita a chave antiga ``monitor``
+    quando não houver lista. Devolve lista vazia quando não há escolha salva —
+    aí vale o padrão do telão (o monitor não-primário).
     """
     if not isinstance(config, dict):
-        return None
+        return []
+    indices: list[int] = []
     lista = config.get("monitores_projecao")
     if isinstance(lista, (list, tuple)):
         for item in lista:
@@ -227,9 +227,22 @@ def _indice_projecao_do_config(config) -> int | None:
                 i = int(item)
             except (TypeError, ValueError):
                 continue
-            if i > 0:
-                return i
+            if i > 0 and i not in indices:
+                indices.append(i)
+    if indices:
+        return indices
     antigo = config.get("monitor")
     if isinstance(antigo, int) and antigo > 0:
-        return antigo
-    return None
+        return [antigo]
+    return []
+
+
+def _indice_projecao_do_config(config) -> int | None:
+    """Índice (1-based) do PRIMEIRO monitor de projeção salvo (ou None).
+
+    Mantido para os pontos que só precisam de um alvo único (ex.: posição do
+    player de vídeo). A escolha completa (vários monitores) vem de
+    :func:`_indices_projecao_do_config`.
+    """
+    indices = _indices_projecao_do_config(config)
+    return indices[0] if indices else None

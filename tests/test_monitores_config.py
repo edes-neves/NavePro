@@ -24,8 +24,10 @@ from navepro.core.monitores import (  # noqa: E402
     _escolher_monitor_painel,
     _escolher_monitor_telao,
     _indice_projecao_do_config,
+    _indices_projecao_do_config,
     _monitor_por_indice,
 )
+from navepro.core.telao_grupo import TelaoGrupo  # noqa: E402
 
 
 def _src(rel: str) -> str:
@@ -72,6 +74,50 @@ checar("lista inválida cai na chave antiga", _indice_projecao_do_config(
     {"monitores_projecao": ["x"], "monitor": 3}) == 3)
 checar("config não-dict -> None", _indice_projecao_do_config(None) is None)
 
+# ── 2b. Lista completa de monitores de projeção (espelhamento) ───────
+checar("lista [2, 3] -> [2, 3]", _indices_projecao_do_config(
+    {"monitores_projecao": [2, 3]}) == [2, 3])
+checar("lista remove duplicados e inválidos", _indices_projecao_do_config(
+    {"monitores_projecao": [3, 3, "x", 0, 2]}) == [3, 2])
+checar("lista vazia cai na chave antiga", _indices_projecao_do_config(
+    {"monitores_projecao": [], "monitor": 2}) == [2])
+checar("sem config -> []", _indices_projecao_do_config({}) == [])
+
+
+class _TelaoFake:
+    """Telão falso para testar a fachada de espelhamento sem abrir Tk."""
+
+    def __init__(self):
+        self.chamadas = []
+        self.mostrando_relogio = True
+        self._vivo = True
+
+    def _raiz_viva(self):
+        return self._vivo
+
+    def projetar_texto(self, texto, titulo=""):
+        self.chamadas.append(("texto", texto))
+        return f"ok:{texto}"
+
+    def update(self):
+        self.chamadas.append(("update", None))
+
+
+_a, _b = _TelaoFake(), _TelaoFake()
+_grupo = TelaoGrupo([_a, _b])
+checar("fachada repassa método a TODOS os telões",
+       _grupo.projetar_texto("Oi") == "ok:Oi"
+       and _a.chamadas == [("texto", "Oi")]
+       and _b.chamadas == [("texto", "Oi")])
+checar("fachada lê estado do principal",
+       _grupo.mostrando_relogio is True)
+_grupo.mostrando_relogio = False
+checar("fachada repassa escrita a TODOS",
+       _a.mostrando_relogio is False and _b.mostrando_relogio is False)
+checar("fachada _raiz_viva segue o principal", _grupo._raiz_viva() is True)
+_a._vivo = False
+checar("fachada morta quando o principal morre", _grupo._raiz_viva() is False)
+
 # ── 3. Padrões preservados (sem config) ──────────────────────────────
 checar("padrão do painel = primário",
        _escolher_monitor_painel(mons).name == "DP-1")
@@ -89,19 +135,26 @@ checar("TelaoWindow honra monitor_index",
 checar("TelaoWindow importa o helper",
        "_monitor_por_indice," in _src_telao)
 _src_player = _src("navepro/core/mediaplayer.py")
-checar("MediaPlayer passa o índice ao (re)criar o telão",
-       "TelaoWindow(self.monitor_index)" in _src_player)
+checar("MediaPlayer cria 1 ou N telões conforme os monitores de projeção",
+       "_criar_teloes" in _src_player
+       and "TelaoGrupo(" in _src_player
+       and "projection_monitors" in _src_player)
 _src_app = _src("NavePro.py")
 checar("operador usa 'monitor_operador' do config",
        '"monitor_operador"' in _src_app
        and "_monitor_por_indice(" in _src_app)
-checar("projeção usa _indice_projecao_do_config",
-       "_indice_projecao_do_config(" in _src_app)
+checar("projeção usa _indices_projecao_do_config (lista)",
+       "_indices_projecao_do_config(" in _src_app)
+checar("diálogo permite marcar VÁRIOS monitores de projeção (Checkbutton)",
+       "Checkbutton" in _src_app and "vars_proj" in _src_app)
 checar("existe a janela Configurar Monitores",
        "def abrir_config_monitores_dialogo" in _src_app)
 checar("a janela salva monitor_operador e monitores_projecao",
        '"monitor_operador"' in _src_app
        and '"monitores_projecao"' in _src_app)
+checar("Salvar aplica IMEDIATAMENTE (recria telões + move operador)",
+       "aplicar_config_monitores_agora(" in _src_app
+       and "_mover_janela_operador(" in _src_app)
 _src_painel = _src("navepro/ui/painel.py")
 checar("menu Configurações tem 'Configurar Monitores'",
        "Configurar Monitores" in _src_painel
