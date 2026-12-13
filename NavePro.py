@@ -1175,12 +1175,16 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                      font=("Arial", 10)).grid(
                          row=i, column=0, sticky='w', padx=(0, 16), pady=3)
             tk.Radiobutton(grade, variable=var_op, value=i, bg='#0d1117',
-                           activebackground='#0d1117', selectcolor='#21262d',
+                           activebackground='#0d1117',
+                           selectcolor='#6e40c9',
+                           fg='#ffffff', activeforeground='#ffffff',
                            cursor='hand2').grid(row=i, column=1, pady=3)
             var_proj_i = tk.BooleanVar(value=(i in proj_atuais))
             vars_proj[i] = var_proj_i
             tk.Checkbutton(grade, variable=var_proj_i, bg='#0d1117',
-                           activebackground='#0d1117', selectcolor='#21262d',
+                           activebackground='#0d1117',
+                           selectcolor='#6e40c9',
+                           fg='#ffffff', activeforeground='#ffffff',
                            cursor='hand2').grid(row=i, column=2, pady=3)
 
         alvo_msg = janela_fechar or parent.winfo_toplevel()
