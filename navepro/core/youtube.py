@@ -70,6 +70,10 @@ _YTDLP_URL = ("https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
               "{asset}")
 _YTDLP_LOCK = threading.Lock()
 _YTDLP_VALIDADE_DIAS = 120
+# Evita baixar o yt-dlp de novo a cada vídeo que falha: o self-heal (forçar
+# atualização quando o YouTube recusa por versão velha) roda no máximo uma
+# vez por sessão.
+_YTDLP_FORCADO_NESTA_SESSAO = False
 
 # Marcadores das linhas de progresso do yt-dlp (ver _executar_ytdlp_stream).
 _MARCA_TOTAL = "NPINFO "
@@ -337,13 +341,15 @@ def _validar_ytdlp(caminho: str) -> None:
         raise RuntimeError("o yt-dlp baixado não executou corretamente.")
 
 
-def _baixar_ytdlp(ao_progresso=None) -> str:
+def _baixar_ytdlp(ao_progresso=None, forcar: bool = False) -> str:
     """Baixa o yt-dlp oficial atual para ~/.navepro/bin (sem sudo).
 
     O pacote do Ubuntu 26.04 é de março/2026 e o YouTube já mudou desde
     então; o binário oficial do projeto acompanha essas mudanças e evita o
     erro "Requested format is not available"/403 sem o usuário atualizar
-    nada manualmente.
+    nada manualmente. `forcar=True` baixa mesmo que a cópia atual esteja
+    dentro do prazo (usado quando o YouTube recusa um vídeo e a versão
+    instalada está velha demais para o solver de desafio).
     """
     asset = _asset_ytdlp()
     if not asset:
@@ -352,7 +358,7 @@ def _baixar_ytdlp(ao_progresso=None) -> str:
     os.makedirs(pasta, exist_ok=True)
     alvo = os.path.join(pasta, _nome_executavel_ytdlp())
     with _YTDLP_LOCK:
-        if os.path.isfile(alvo):
+        if os.path.isfile(alvo) and not forcar:
             try:
                 idade = time.time() - os.path.getmtime(alvo)
             except OSError:
@@ -410,10 +416,15 @@ def _baixar_ytdlp(ao_progresso=None) -> str:
                 pass
 
 
-def _garantir_ytdlp(ao_progresso=None) -> str | None:
-    """Usa/baixa o yt-dlp oficial atual sem exigir ação do usuário."""
+def _garantir_ytdlp(ao_progresso=None, forcar: bool = False) -> str | None:
+    """Usa/baixa o yt-dlp oficial atual sem exigir ação do usuário.
+
+    `forcar=True` ignora o prazo de validade e baixa a versão mais recente
+    do GitHub (self-heal quando o YouTube recusa um vídeo por a versão
+    instalada estar velha demais).
+    """
     alvo = _ytdlp_gerenciado()
-    if alvo is not None:
+    if alvo is not None and not forcar:
         try:
             idade = time.time() - os.path.getmtime(alvo)
         except OSError:
@@ -421,39 +432,53 @@ def _garantir_ytdlp(ao_progresso=None) -> str | None:
         if idade <= _YTDLP_VALIDADE_DIAS * 86400:
             return alvo
     try:
-        return _baixar_ytdlp(ao_progresso)
+        return _baixar_ytdlp(ao_progresso, forcar=forcar)
     except RuntimeError as exc:
         log.warning("⚠️ Não foi possível baixar o yt-dlp atualizado: %s", exc)
         return _ytdlp_gerenciado()
 
 
 def _runtime_js_youtube() -> tuple[str, str] | None:
-    """Runtime JavaScript disponível para o yt-dlp resolver o challenge."""
+    """Runtime JavaScript disponível para o yt-dlp resolver o challenge.
+
+    O Deno baixado pelo próprio NavePro (~/.navepro/bin) vem PRIMEIRO. Ele é
+    o runtime recomendado pelo yt-dlp e a versão é conhecida/atual. O node do
+    sistema (ex.: v18 do Ubuntu 24.04) é velho demais para o solver EJS e não
+    resolve o desafio — por isso não pode vir na frente do Deno só por estar
+    no PATH.
+    """
+    deno = _deno_instalado()
+    if deno is not None:
+        return "deno", _caminho_no_host(deno)
     for nome in _RUNTIMES_JS_YOUTUBE:
         caminho = localizar_executavel(nome)
         if caminho:
             return nome, _caminho_no_host(caminho)
-    deno = _deno_instalado()
-    if deno is not None:
-        return "deno", _caminho_no_host(deno)
     return None
 
 
 def _garantir_runtime_js(executavel: str, ao_progresso=None
                          ) -> tuple[str, str] | None:
-    """Instala sob demanda o Deno quando o yt-dlp exige runtime JS."""
-    runtime = _runtime_js_youtube()
-    if runtime is not None:
-        return runtime
+    """Garante o runtime JS que o yt-dlp moderno exige (preferindo o Deno).
+
+    Baixa o Deno para ~/.navepro/bin na primeira vez, sem sudo. Diferente do
+    comportamento antigo, NÃO se contenta com um node/qjs/bun do PATH quando
+    o yt-dlp é moderno: esses runtimes costumam ser antigos e falham no solver
+    EJS do YouTube (o vídeo fica "not available"/SABR). Só usa o runtime do
+    sistema quando o Deno não pôde ser baixado.
+    """
+    deno = _deno_instalado()
+    if deno is not None:
+        return "deno", _caminho_no_host(deno)
     if "--js-runtimes" not in _ajuda_ytdlp(executavel).lower():
         # yt-dlp antigo (ex.: Ubuntu 24.04): não precisa e recusaria a opção.
-        return None
+        return _runtime_js_youtube()
     try:
         caminho = _baixar_deno(ao_progresso)
     except RuntimeError as exc:
         log.warning("⚠️ Não foi possível baixar o runtime JS do YouTube: %s",
                     exc)
-        return None
+        return _runtime_js_youtube()
     return ("deno", _caminho_no_host(caminho))
 
 
@@ -801,6 +826,23 @@ def _precisa_retentar(resultado: subprocess.CompletedProcess) -> bool:
             or _erro_bot_youtube(texto))
 
 
+def _erro_ytdlp_desatualizado(texto: str) -> bool:
+    """Sintomas de yt-dlp velho demais para o YouTube atual.
+
+    Inclui falha do solver de desafio (EJS/JS runtime), o experimento
+    "SABR-only" (formatos sem URL) e o genérico "This video is not available"
+    — que, com a versão certa + Deno, some (ex.: vídeos "Made for Kids"). Nesses
+    casos vale forçar o download da versão mais recente do yt-dlp e tentar de
+    novo antes de desistir.
+    """
+    texto = (texto or "").lower()
+    return ("sabr" in texto
+            or "challenge solving failed" in texto
+            or "signature solving failed" in texto
+            or "n challenge" in texto
+            or "this video is not available" in texto)
+
+
 def _dica_erro_youtube(resultado: subprocess.CompletedProcess,
                        executavel: str) -> str:
     texto = (resultado.stderr or resultado.stdout or "").lower()
@@ -1051,46 +1093,87 @@ def baixar_video_youtube(url: str, timeout: float | None = 1800,
     if _eh_ytdlp(executavel):
         clientes += ["android", "default,-android_vr", "tv,web_safari"]
 
-    resultado = None
-    primeiro_resultado = None
-    for indice, cliente in enumerate(clientes):
-        comando = _comando_baixar_youtube(
-            executavel, url, pasta, base, cliente_youtube=cliente,
-            com_progresso=ao_progresso is not None)
-        _remover_arquivos_parciais(pasta, base)
-        try:
-            resultado = _executar_ytdlp(comando, timeout, ao_progresso)
-        except subprocess.TimeoutExpired as exc:
+    def _rodar_clientes(executavel_atual: str, lista_clientes: list[str]):
+        resultado = None
+        primeiro_resultado = None
+        for indice, cliente in enumerate(lista_clientes):
+            comando = _comando_baixar_youtube(
+                executavel_atual, url, pasta, base, cliente_youtube=cliente,
+                com_progresso=ao_progresso is not None)
             _remover_arquivos_parciais(pasta, base)
-            raise RuntimeError(
-                "Tempo esgotado ao baixar o vídeo do YouTube.") from exc
-        except OSError as exc:
-            _remover_arquivos_parciais(pasta, base)
-            raise RuntimeError(
-                f"Falha ao executar o yt-dlp: {exc}") from exc
-        if resultado.returncode == 0:
-            break
-        if primeiro_resultado is None:
-            primeiro_resultado = resultado
-        if not _precisa_retentar(resultado) or indice + 1 >= len(clientes):
-            break
-        if _erro_bot_youtube(resultado.stderr or resultado.stdout or ""):
-            log.info("🤖 YouTube pediu verificação anti-bot; tentando "
-                     "novamente com o cliente %s.", clientes[indice + 1])
-        else:
-            log.info("↩️ YouTube recusou o cliente padrão; tentando "
-                     "novamente com o cliente %s.", clientes[indice + 1])
-        if ao_progresso is not None:
-            ao_progresso(0.0, "Tentando novamente com outro cliente...")
+            try:
+                resultado = _executar_ytdlp(comando, timeout, ao_progresso)
+            except subprocess.TimeoutExpired as exc:
+                _remover_arquivos_parciais(pasta, base)
+                raise RuntimeError(
+                    "Tempo esgotado ao baixar o vídeo do YouTube.") from exc
+            except OSError as exc:
+                _remover_arquivos_parciais(pasta, base)
+                raise RuntimeError(
+                    f"Falha ao executar o yt-dlp: {exc}") from exc
+            if resultado.returncode == 0:
+                break
+            if primeiro_resultado is None:
+                primeiro_resultado = resultado
+            if (not _precisa_retentar(resultado)
+                    or indice + 1 >= len(lista_clientes)):
+                break
+            if _erro_bot_youtube(resultado.stderr or resultado.stdout or ""):
+                log.info("🤖 YouTube pediu verificação anti-bot; tentando "
+                         "novamente com o cliente %s.",
+                         lista_clientes[indice + 1])
+            else:
+                log.info("↩️ YouTube recusou o cliente padrão; tentando "
+                         "novamente com o cliente %s.",
+                         lista_clientes[indice + 1])
+            if ao_progresso is not None:
+                ao_progresso(0.0, "Tentando novamente com outro cliente...")
+        return resultado, primeiro_resultado
+
+    resultado, primeiro_resultado = _rodar_clientes(executavel, clientes)
+
+    # Self-heal: se o YouTube recusou o vídeo com sintoma de yt-dlp velho
+    # (solver de desafio/SABR-only/"not available"), força a versão mais
+    # recente do yt-dlp e tenta de novo UMA vez. Sem isso, uma cópia gerenciada
+    # com menos de 120 dias mas bugada continua falhando (aconteceu com a
+    # 2026.10.26, que não resolve o desafio EJS do YouTube atual).
+    global _YTDLP_FORCADO_NESTA_SESSAO
+    if (resultado is not None and resultado.returncode != 0
+            and not _YTDLP_FORCADO_NESTA_SESSAO):
+        texto_falha = resultado.stderr or resultado.stdout or ""
+        if _erro_ytdlp_desatualizado(texto_falha):
+            _YTDLP_FORCADO_NESTA_SESSAO = True
+            log.info("⬇️ YouTube recusou o vídeo; atualizando o yt-dlp para "
+                     "a versão mais recente e tentando novamente.")
+            if ao_progresso is not None:
+                ao_progresso(0.0, "Atualizando o yt-dlp e tentando de novo...")
+            novo_executavel = _garantir_ytdlp(ao_progresso, forcar=True)
+            if novo_executavel:
+                executavel = novo_executavel
+                _garantir_runtime_js(executavel, ao_progresso)
+                clientes_retry = [""]
+                if _eh_ytdlp(executavel):
+                    clientes_retry += ["android", "default,-android_vr",
+                                       "tv,web_safari"]
+                resultado, primeiro_resultado = _rodar_clientes(
+                    executavel, clientes_retry)
 
     if resultado.returncode != 0:
         # Mostra o PRIMEIRO erro: se a tentativa inicial deu 403, os retries
         # com outros clientes podem terminar em "format not available", que
-        # esconde a causa real (yt-dlp antigo sem formato baixável).
+        # esconde a causa real (yt-dlp antigo sem formato baixável). O
+        # self-heal acima já tentou atualizar o yt-dlp; se ainda assim o
+        # vídeo não abre, ele está de fato inacessível por aqui.
         base_erro = primeiro_resultado or resultado
         detalhe = _resumo_erro_ytdlp(base_erro)
         _remover_arquivos_parciais(pasta, base)
         dica = _dica_erro_youtube(base_erro, executavel)
+        if "this video is not available" in (detalhe or "").lower():
+            raise RuntimeError(
+                "Falha ao baixar o vídeo do YouTube: o YouTube não liberou "
+                "este vídeo (pode estar privado, removido, indisponível na "
+                "sua região, restrito por idade ou exigir login/cookies)."
+                f"{dica}")
         raise RuntimeError(
             f"Falha ao baixar o vídeo do YouTube: {detalhe}{dica}")
 
