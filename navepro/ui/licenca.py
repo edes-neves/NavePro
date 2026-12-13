@@ -257,7 +257,7 @@ class LicencaMixin:
         self._modo_demonstracao = demo
 
         try:
-            titulo = "NAVE PRO - PRO"
+            titulo = getattr(self, "_titulo_base", "NAVE PRO - PRO")
             if demo:
                 titulo += " - MODO DEMONSTRAÇÃO"
             self.root.title(titulo)

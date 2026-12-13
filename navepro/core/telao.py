@@ -33,7 +33,11 @@ from navepro.core.fontes_pil import (
     _texto_tem_formatacao,
 )
 from navepro.core.log import get_logger
-from navepro.core.monitores import _escolher_monitor_telao, get_monitors_config
+from navepro.core.monitores import (
+    _escolher_monitor_telao,
+    _monitor_por_indice,
+    get_monitors_config,
+)
 from navepro.core.paths import _aplicar_icone_janela
 from navepro.core.util_tk import _normalizar_escala_tk
 
@@ -85,10 +89,12 @@ class TelaoWindow:
         for i, m in enumerate(monitors):
             prim = " [primário]" if getattr(m, 'primary', False) else ""
             log.info(f"   Monitor {i+1}: {m.width}x{m.height} em ({m.x},{m.y}){prim}")
-        # TelaoWindow (relogio/telão) abre SEMPRE no monitor que NÃO é
-        # o primário, conforme definido pelo SO. Se houver apenas um
-        # monitor, usa-o.
-        monitor = _escolher_monitor_telao(monitors)
+        # TelaoWindow (relogio/telão) abre no monitor configurado pelo
+        # operador ("monitores_projecao"/"monitor" no config.json). Sem
+        # escolha salva, mantém a regra de sempre: o monitor que NÃO é o
+        # primário do SO. Se houver apenas um monitor, usa-o.
+        monitor = (_monitor_por_indice(monitors, monitor_index)
+                   or _escolher_monitor_telao(monitors))
         # Cache de geometria privada (evita acessos repetidos)
         self._monitor = monitor
         geometry = f"{monitor.width}x{monitor.height}+{monitor.x}+{monitor.y}"

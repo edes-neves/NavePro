@@ -187,3 +187,49 @@ def _escolher_monitor_telao(monitors: list[MonitorInfo]) -> MonitorInfo | None:
         if m is not painel:
             return m
     return monitors[0]
+
+
+def _monitor_por_indice(monitors: list[MonitorInfo],
+                        indice) -> MonitorInfo | None:
+    """Devolve o monitor pelo índice 1-based (como no config.json), ou None.
+
+    Índices inválidos (fora da faixa, vazio, não numérico) devolvem ``None``
+    para o chamador cair no padrão: o primário para a janela do operador e o
+    não-primário para o telão. Aceita string numérica por robustez com configs
+    editadas à mão.
+    """
+    if not monitors or indice is None:
+        return None
+    try:
+        i = int(indice)
+    except (TypeError, ValueError):
+        return None
+    if 1 <= i <= len(monitors):
+        return monitors[i - 1]
+    return None
+
+
+def _indice_projecao_do_config(config) -> int | None:
+    """Índice (1-based) do monitor de projeção salvo no config.json.
+
+    Prefere a lista nova ``monitores_projecao`` (usa o primeiro item válido;
+    o formato de lista já deixa o caminho aberto para projetar em vários
+    monitores no futuro). Aceita a chave antiga ``monitor`` para
+    compatibilidade. Devolve ``None`` quando não há escolha salva — aí vale o
+    padrão do telão (o monitor não-primário).
+    """
+    if not isinstance(config, dict):
+        return None
+    lista = config.get("monitores_projecao")
+    if isinstance(lista, (list, tuple)):
+        for item in lista:
+            try:
+                i = int(item)
+            except (TypeError, ValueError):
+                continue
+            if i > 0:
+                return i
+    antigo = config.get("monitor")
+    if isinstance(antigo, int) and antigo > 0:
+        return antigo
+    return None

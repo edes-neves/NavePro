@@ -268,7 +268,7 @@ class MediaPlayer:
             return telao
         log.info("🖥️ Telão fechado — recriando automaticamente...")
         try:
-            novo = telao_mod.TelaoWindow()
+            novo = telao_mod.TelaoWindow(self.monitor_index)
         except Exception as e:
             log.warning(f"⚠️ Falha ao recriar telão: {e}")
             return telao if telao is not None else None

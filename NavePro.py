@@ -40,6 +40,7 @@ from navepro.config import (
     SUFIXOS_IMAGEM,
 )
 from navepro.core.ambiente import (
+    _eh_flatpak,
     _eh_windows,
     _tornar_dpi_aware,
 )
@@ -73,6 +74,9 @@ from navepro.core.log import configurar_logging, get_logger
 from navepro.core.mediaplayer import MediaPlayer
 from navepro.core.monitores import (
     _escolher_monitor_painel,
+    _escolher_monitor_telao,
+    _indice_projecao_do_config,
+    _monitor_por_indice,
     get_monitors_config,
 )
 from navepro.core.paths import (
@@ -305,7 +309,16 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         self.root.option_add('*Button.borderWidth', '0')
         self.root.option_add('*TCombobox*Listbox.background', '#21262d')
         self.root.option_add('*TCombobox*Listbox.foreground', '#c9d1d9')
-        self.root.title("NAVE PRO - PRO")
+        # Identifica a origem na barra de título: ajuda a distinguir a
+        # execução do código-fonte da versão instalada (Flatpak/.exe).
+        if getattr(sys, "frozen", False):
+            _origem_titulo = "Flatpak" if _eh_flatpak() else "instalado"
+        elif _eh_flatpak():
+            _origem_titulo = "Flatpak"
+        else:
+            _origem_titulo = "fonte"
+        self._titulo_base = f"NAVE PRO - PRO ({_origem_titulo})"
+        self.root.title(self._titulo_base)
         _aplicar_icone_janela(self.root)
         self.root.configure(bg='#0d1117')
         # Tamanho mínimo e estado inicial maximizado.
@@ -314,13 +327,19 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         # a janela sempre caber na menor resolução suportada.
         self.root.minsize(900, 620)
         self._maximizado = True
+        # Config carregada ANTES de posicionar a janela: o monitor do
+        # operador pode estar salvo no config.json ("monitor_operador").
+        self.config_data: dict[str, Any] = self.carregar_config()
         try:
             monitors = get_monitors_config()
             if monitors:
-                # Painel do operador abre no monitor marcado como PRIMÁRIO
-                # pelo SO (ou no primeiro, se nenhum for marcado). O telão
-                # escolhe o que sobrar — ver _escolher_monitor_telao.
-                m = _escolher_monitor_painel(monitors)
+                # Janela do operador abre no monitor configurado pelo
+                # operador ("monitor_operador"); sem escolha salva, mantém o
+                # padrão de sempre: o PRIMÁRIO do SO (ou o primeiro). O
+                # telão escolhe o que sobrar — ver _escolher_monitor_telao.
+                m = (_monitor_por_indice(
+                        monitors, self.config_data.get("monitor_operador"))
+                     or _escolher_monitor_painel(monitors))
                 # Salva geometria do monitor para restaurar depois
                 self._monitor_geo = (m.width, m.height, m.x, m.y)
                 # Inicia maximizado respeitando a área de trabalho (barra de tarefas)
@@ -358,7 +377,7 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             self._monitor_geo = None
             self.root.state('zoomed')
 
-        self.config_data: dict[str, Any] = self.carregar_config()
+        # A config já foi carregada acima (antes de posicionar a janela).
         # Modo de tema salvo: "auto" (segue o sistema), "claro" ou "escuro".
         # Instalações novas abrem no modo automático; escolhas já salvas por
         # versões anteriores continuam valendo.
@@ -367,17 +386,15 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             self.tema_modo = "auto"
         self.tema: str = resolver_tema(self.tema_modo)
         log.info("🎨 Tema: modo=%s efetivo=%s", self.tema_modo, self.tema)
-        # Monitor do telão: se o operador definiu "monitor" no config, o valor
-        # vira o PC alvo do vídeo (1-based na ordem de get_monitors_config).
-        # Sem config, o player usa a MESMA regra do TelaoWindow (_escolher_
-        # monitor_telao: o monitor NÃO primário) — o vídeo abre onde a projeção
-        # Tk já aparece, independente da ordem da lista. (Antes o padrão "2" —
-        # "segundo da lista" — errava quando o telão vinha enumerado antes do
-        # operador.)
-        _monitor_cfg = self.config_data.get("monitor")
-        self.monitor_index: int | None = (
-            _monitor_cfg if isinstance(_monitor_cfg, int) and _monitor_cfg > 0
-            else None)
+        # Monitor de projeção: se o operador escolheu em "Configurar
+        # Monitores" ("monitores_projecao", ou a chave antiga "monitor"), o
+        # valor vira o alvo do telão E do vídeo (1-based na ordem de
+        # get_monitors_config). Sem escolha, o player usa a MESMA regra do
+        # TelaoWindow (_escolher_monitor_telao: o monitor NÃO primário) — o
+        # vídeo abre onde a projeção Tk já aparece, independente da ordem da
+        # lista.
+        self.monitor_index: int | None = _indice_projecao_do_config(
+            self.config_data)
         self.player_cmd: str = self.config_data.get("player", PLAYER_PADRAO)
         self.placeholder_busca: str = "Buscar música no [BD]"
         self.arquivos_encontrados: list[str] = []
@@ -482,6 +499,15 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         self.player.on_telao_recriado = _reaplicar_telao_recriado
 
         self._criar_menu()
+        # Atalho alternativo para "Configurar Monitores": independe do menu
+        # (em alguns ambientes o Tk 8.6 não desenha todos os itens do menu
+        # suspenso). Ctrl+M abre a mesma janela.
+        try:
+            self.root.bind_all(
+                "<Control-m>",
+                lambda _e=None: self.abrir_config_monitores_dialogo())
+        except tk.TclError:
+            pass
 
         # Corrige corrida do Tk 8.6 + XWayland (GNOME Wayland): força o flush
         # síncrono dos pedidos X pendentes (telão com alpha/fullscreen) antes de
@@ -1060,6 +1086,151 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         except Exception as e:  # noqa: BLE001 — só redesenho visual
             log.warning(f"Não foi possível redesenhar a projeção: {e}")
         return novo
+
+    def abrir_config_monitores_dialogo(self, parent=None) -> None:
+        """Janela "Configurar Monitores" (operador e projeção).
+
+        Deixa o operador escolher em qual monitor a janela do operador abre e
+        em qual monitor a projeção (telão Tk + player de vídeo) abre. As
+        escolhas são persistidas no config.json e passam a valer na PRÓXIMA
+        vez que o NavePro iniciar — as janelas já abertas não são movidas, para
+        não desestabilizar a projeção em andamento.
+
+        A projeção é salva como LISTA ("monitores_projecao"), já preparando o
+        caminho para projetar em vários monitores ao mesmo tempo no futuro
+        (hoje usa só o primeiro item). Também acessível por Ctrl+M e pela aba
+        "🖥️ Monitores" da janela de configuração do relógio.
+        """
+        janela = parent or self.root
+        win = tk.Toplevel(janela)
+        win.title("Configurar Monitores")
+        win.configure(bg='#0d1117')
+        win.transient(janela)
+        _centralizar_sobre(win, janela)
+        _habilitar_maximizar_janela(win, area=self._area_monitor_operador())
+        main = tk.Frame(win, bg='#0d1117')
+        main.pack(fill='both', expand=True, padx=16, pady=14)
+        tk.Label(main, text="Configurar Monitores", bg='#0d1117',
+                 fg='#f0c040', font=("Arial", 14, "bold")).pack(anchor='w')
+        self._construir_selecao_monitores(main, janela_fechar=win)
+
+    def _construir_selecao_monitores(self, parent, janela_fechar=None) -> None:
+        """Monta a grade de seleção de monitores (operador/projeção).
+
+        Reutilizada pela janela "Configurar Monitores" (menu/Ctrl+M) e pela aba
+        "🖥️ Monitores" da janela "Configurar Relógio / Cronômetro / Contagem".
+        `janela_fechar`, quando informado, é fechada após salvar (diálogo
+        dedicado); na aba fica ``None`` e a janela permanece aberta.
+        """
+        monitors = get_monitors_config()
+        if not monitors:
+            tk.Label(parent, text="Nenhum monitor foi detectado.",
+                     bg='#0d1117', fg='#f0c040',
+                     font=("Arial", 11, "bold")).pack(anchor='w')
+            return
+
+        def _indice_de(monitor) -> int | None:
+            try:
+                return monitors.index(monitor) + 1
+            except ValueError:
+                return None
+
+        # Padrões: o que já está salvo; senão a regra de sempre (operador no
+        # primário, projeção no não-primário).
+        op_atual = (
+            _indice_de(_monitor_por_indice(
+                monitors, self.config_data.get("monitor_operador")))
+            or _indice_de(_escolher_monitor_painel(monitors)) or 1)
+        proj_atual = (
+            _indice_de(_monitor_por_indice(
+                monitors,
+                _indice_projecao_do_config(self.config_data)))
+            or _indice_de(_escolher_monitor_telao(monitors))
+            or len(monitors))
+
+        tk.Label(parent, text=("Escolha onde abre a janela do operador e onde a "
+                               "projeção é exibida. As mudanças valem ao "
+                               "reiniciar o NavePro."),
+                 bg='#0d1117', fg='#8b949e', font=("Arial", 9),
+                 justify='left', wraplength=520).pack(anchor='w', pady=(4, 12))
+
+        var_op = tk.IntVar(value=int(op_atual))
+        var_proj = tk.IntVar(value=int(proj_atual))
+        grade = tk.Frame(parent, bg='#0d1117')
+        grade.pack(fill='x')
+        for col, (txt, pad) in enumerate((("Monitor", (0, 16)),
+                                          ("Operador", (0, 10)),
+                                          ("Projeção", (0, 0)))):
+            tk.Label(grade, text=txt, bg='#0d1117', fg='#c9d1d9',
+                     font=("Arial", 10, "bold")).grid(
+                         row=0, column=col, sticky='w', padx=pad, pady=4)
+        for i, m in enumerate(monitors, start=1):
+            prim = " — primário" if getattr(m, "primary", False) else ""
+            texto = f"Monitor {i}: {m.width}x{m.height} ({m.name}){prim}"
+            tk.Label(grade, text=texto, bg='#0d1117', fg='#c9d1d9',
+                     font=("Arial", 10)).grid(
+                         row=i, column=0, sticky='w', padx=(0, 16), pady=3)
+            tk.Radiobutton(grade, variable=var_op, value=i, bg='#0d1117',
+                           activebackground='#0d1117', selectcolor='#21262d',
+                           cursor='hand2').grid(row=i, column=1, pady=3)
+            tk.Radiobutton(grade, variable=var_proj, value=i, bg='#0d1117',
+                           activebackground='#0d1117', selectcolor='#21262d',
+                           cursor='hand2').grid(row=i, column=2, pady=3)
+
+        alvo_msg = janela_fechar or parent.winfo_toplevel()
+
+        def _salvar() -> None:
+            try:
+                op = int(var_op.get())
+                proj = int(var_proj.get())
+            except (tk.TclError, ValueError):
+                return
+            if not (1 <= op <= len(monitors) and 1 <= proj <= len(monitors)):
+                return
+            self.config_data["monitor_operador"] = op
+            self.config_data["monitores_projecao"] = [proj]
+            # Mantém a chave antiga coerente (lida por versões anteriores e
+            # por integrações que ainda usem "monitor").
+            self.config_data["monitor"] = proj
+            try:
+                with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+                    json.dump(self.config_data, f, indent=2,
+                              ensure_ascii=False)
+            except Exception as e:
+                log.exception(f"Erro ao salvar config de monitores: {e}")
+                tkinter.messagebox.showerror(
+                    "Monitores", "Não foi possível salvar a configuração.",
+                    parent=alvo_msg)
+                return
+            aviso = ""
+            if op == proj:
+                aviso = ("\n\nAtenção: operador e projeção estão no mesmo "
+                         "monitor; a projeção em tela cheia pode cobrir o "
+                         "painel do operador.")
+            tkinter.messagebox.showinfo(
+                "Monitores",
+                ("Configuração salva. As janelas abrirão nos monitores "
+                 "escolhidos na próxima vez que o NavePro iniciar." + aviso),
+                parent=alvo_msg)
+            if janela_fechar is not None:
+                try:
+                    janela_fechar.destroy()
+                except tk.TclError:
+                    pass
+
+        rodape = tk.Frame(parent, bg='#0d1117')
+        rodape.pack(fill='x', pady=(14, 0))
+        tk.Button(rodape, text="💾 Salvar", command=_salvar, bg='#238636',
+                  fg='white', activebackground='#2ea043',
+                  activeforeground='white', relief='flat', bd=0,
+                  font=("Arial", 11, "bold"), padx=18, pady=5,
+                  cursor='hand2').pack(side='right')
+        if janela_fechar is not None:
+            tk.Button(rodape, text="Cancelar", command=janela_fechar.destroy,
+                      bg='#21262d', fg='#c9d1d9', activebackground='#6e40c9',
+                      activeforeground='white', relief='flat', bd=0,
+                      font=("Arial", 11, "bold"), padx=18, pady=5,
+                      cursor='hand2').pack(side='right', padx=(0, 8))
 
     def abrir_config_projecao_dialogo(self, parent=None,
                                       mostrar_cor_ref: bool = False) -> None:

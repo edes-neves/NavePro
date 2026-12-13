@@ -237,7 +237,7 @@ check(
     _SRC_UI.count("_limitar_ao_monitor(") >= 4,
     str(_SRC_UI.count("_limitar_ao_monitor(")),
 )
-for _tamanho in ("680, 980", "800, 900", "680, 860", "1100, 750"):
+for _tamanho in ("820, 980", "800, 900", "680, 860", "1100, 750"):
     check(
         f"diálogo {_tamanho} limitado ao monitor",
         "_limitar_ao_monitor(" in _SRC_UI and _tamanho in _SRC_UI,

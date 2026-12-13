@@ -424,6 +424,8 @@ class PainelMixin:
                                 command=self.abrir_config_relogio_dialogo)
         menu_config.add_command(label="Configurar Projeção",
                                 command=self.abrir_config_projecao_dialogo)
+        menu_config.add_command(label="Configurar Monitores",
+                                command=self.abrir_config_monitores_dialogo)
         menu_config.add_command(label="🌐 Controle Remoto",
                                 command=self.abrir_controle_remoto)
         menu_config.add_command(label="🔑 Ativar Licença / Ver ID",

@@ -89,7 +89,7 @@ class ConfigRelogioMixin:
 
         cfg_win = tk.Toplevel(self.root)
         cfg_win.title("⚙️ Configura Relógio / Cronômetro / Contagem")
-        _limitar_ao_monitor(cfg_win, 680, 980,
+        _limitar_ao_monitor(cfg_win, 820, 980,
                             area=self._area_monitor_operador())
         cfg_win.configure(bg='#0d1117')
         cfg_win.transient(self.root)
@@ -396,6 +396,16 @@ class ConfigRelogioMixin:
         tab_remoto = tk.Frame(notebook, bg='#0d1117')
         notebook.add(tab_remoto, text="🌐 Controle Remoto")
         self._conteudo_controle_remoto(tab_remoto)
+
+        # ── Aba 🖥️ Monitores (janela do operador e da projeção) ──
+        tab_monitores = tk.Frame(notebook, bg='#0d1117')
+        notebook.add(tab_monitores, text="🖥️ Monitores")
+        tab_monitores_corpo = tk.Frame(tab_monitores, bg='#0d1117')
+        tab_monitores_corpo.pack(fill='both', expand=True, padx=16, pady=14)
+        try:
+            self._construir_selecao_monitores(tab_monitores_corpo)
+        except Exception:
+            log.exception("Falha ao montar a aba de monitores.")
 
         tab_cont.var_cor_hora = tk.StringVar(value=str(cfg_cont["cor_hora"]))
         tab_cont.var_cor_temp = tk.StringVar(value=str(cfg_cont["cor_temp"]))
