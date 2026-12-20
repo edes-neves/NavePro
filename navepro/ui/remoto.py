@@ -382,6 +382,10 @@ class ControleRemotoMixin:
                 'projecao_configurar': lambda d:
                     self._remoto_projecao_configurar(d),
                 'projecao_imagens': lambda d: self._remoto_projecao_imagens(),
+                'monitores_estado': lambda d:
+                    self._remoto_monitores_estado(),
+                'monitores_configurar': lambda d:
+                    self._remoto_monitores_configurar(d),
                 'sorteio_abrir': lambda d: self._remoto_sorteio_abrir(),
                 'sorteio_fechar': lambda d: self._remoto_sorteio_fechar(),
                 'sorteio_configurar': lambda d: self._remoto_sorteio_configurar(d),
@@ -547,6 +551,154 @@ class ControleRemotoMixin:
             caminhos.append(caminho)
         return {"ok": True, "imagens": [
             {"nome": os.path.basename(c), "caminho": c} for c in caminhos]}
+    def _remoto_monitores_estado(self) -> dict:
+        """Monitores detectados e configuração atual (operador/projeção)."""
+        try:
+            from navepro.core.monitores import (
+                _escolher_monitor_painel,
+                _escolher_monitor_telao,
+                _indices_projecao_do_config,
+                get_monitors_config,
+            )
+        except Exception:
+            return {"ok": False,
+                    "erro": "Não foi possível carregar os monitores."}
+        try:
+            monitors = list(get_monitors_config() or [])
+        except Exception as e:  # noqa: BLE001 — detecção varia por SO
+            log.warning(f"Não foi possível detectar monitores: {e}")
+            monitors = []
+        config_data = getattr(self, "config_data", {})
+        if not isinstance(config_data, dict):
+            config_data = {}
+        total = len(monitors)
+
+        def _indice_de(monitor):
+            try:
+                return monitors.index(monitor) + 1
+            except (ValueError, AttributeError):
+                return None
+
+        try:
+            op = int(config_data.get("monitor_operador"))
+        except (TypeError, ValueError):
+            op = None
+        if op is None or not (1 <= op <= total):
+            op = _indice_de(_escolher_monitor_painel(monitors))
+            if op is None and total:
+                op = 1
+
+        proj: list[int] = []
+        for item in _indices_projecao_do_config(config_data) or []:
+            try:
+                idx = int(item)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= idx <= total and idx not in proj:
+                proj.append(idx)
+        if not proj:
+            idx_padrao = _indice_de(_escolher_monitor_telao(monitors))
+            if idx_padrao is not None:
+                proj = [idx_padrao]
+
+        lista = []
+        for i, mon in enumerate(monitors, start=1):
+            lista.append({
+                "indice": i,
+                "nome": str(getattr(mon, "name", "") or f"Monitor {i}"),
+                "largura": int(getattr(mon, "width", 0) or 0),
+                "altura": int(getattr(mon, "height", 0) or 0),
+                "x": int(getattr(mon, "x", 0) or 0),
+                "y": int(getattr(mon, "y", 0) or 0),
+                "primario": bool(getattr(mon, "primary", False)),
+                "operador": bool(op == i),
+                "projecao": bool(i in proj),
+            })
+        return {
+            "ok": True,
+            "monitores": lista,
+            "monitor_operador": op,
+            "monitores_projecao": list(proj),
+            "config": {"monitor_operador": op,
+                       "monitores_projecao": list(proj)},
+        }
+    def _remoto_monitores_configurar(self, dados: dict) -> dict:
+        """Salva e aplica a escolha de monitores (operador/projeção)."""
+        estado = self._remoto_monitores_estado()
+        if not estado.get("ok"):
+            return estado
+        total = len(estado.get("monitores") or [])
+        if total == 0:
+            return {"ok": False, "erro": "Nenhum monitor foi detectado."}
+        bruto_op = dados.get("monitor_operador", dados.get("operador"))
+        if bruto_op is None:
+            op = estado.get("monitor_operador")
+        else:
+            try:
+                op = int(bruto_op)
+            except (TypeError, ValueError):
+                return {"ok": False,
+                        "erro": "Monitor do operador inválido."}
+        if op is None or not (1 <= op <= total):
+            return {"ok": False, "erro": "Monitor do operador inválido."}
+        bruto_proj = dados.get("monitores_projecao")
+        if bruto_proj is None:
+            bruto_proj = dados.get("projecao")
+        if bruto_proj is None:
+            proj_lista = list(estado.get("monitores_projecao") or [])
+        else:
+            if isinstance(bruto_proj, str):
+                bruto_proj = [p.strip() for p in bruto_proj.split(",")
+                              if p.strip()]
+            if not isinstance(bruto_proj, (list, tuple, set)):
+                return {"ok": False,
+                        "erro": "Lista de monitores de projeção inválida."}
+            proj_lista = []
+            for item in bruto_proj:
+                try:
+                    idx = int(item)
+                except (TypeError, ValueError):
+                    return {"ok": False,
+                            "erro": f"Monitor de projeção inválido: {item}"}
+                if not (1 <= idx <= total):
+                    return {"ok": False,
+                            "erro": f"Monitor de projeção inválido: {idx}"}
+                if idx not in proj_lista:
+                    proj_lista.append(idx)
+            proj_lista.sort()
+        if not proj_lista:
+            return {"ok": False,
+                    "erro": "Selecione pelo menos um monitor de projeção."}
+        config_data = getattr(self, "config_data", None)
+        if not isinstance(config_data, dict):
+            return {"ok": False, "erro": "Configuração indisponível."}
+        config_data["monitor_operador"] = op
+        config_data["monitores_projecao"] = proj_lista
+        config_data["monitor"] = proj_lista[0]
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+                json.dump(config_data, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            log.exception(f"Erro ao salvar config de monitores: {e}")
+            return {"ok": False,
+                    "erro": "Não foi possível salvar a configuração de monitores."}
+        aplicado = True
+        try:
+            aplicar = getattr(self, "aplicar_config_monitores_agora", None)
+            if callable(aplicar):
+                aplicar(op, proj_lista)
+            else:
+                aplicado = False
+        except Exception:
+            log.exception("Falha ao aplicar a configuração de monitores.")
+            aplicado = False
+        resposta = self._remoto_monitores_estado()
+        resposta["aplicado"] = aplicado
+        if op in proj_lista:
+            resposta["aviso"] = (
+                "O monitor do operador também está na projeção; a projeção em "
+                "tela cheia pode cobrir o painel.")
+        return resposta
 
     def _remoto_sorteio_estado(self) -> dict:
         """Estado do Sorteio Profissional (para o controle remoto)."""
@@ -702,6 +854,74 @@ class ControleRemotoMixin:
             modo = "relogio"
         else:
             modo = "midia"
+        indices: list[int] = []
+        fn_indices = getattr(self, "_indices_relogio_projecao", None)
+        if callable(fn_indices):
+            try:
+                for item in fn_indices() or []:
+                    try:
+                        idx = int(item)
+                    except (TypeError, ValueError):
+                        continue
+                    if idx not in indices:
+                        indices.append(idx)
+            except Exception:
+                indices = []
+        if not indices:
+            for item in getattr(self, "monitores_projecao", []) or []:
+                try:
+                    idx = int(item)
+                except (TypeError, ValueError):
+                    continue
+                if idx not in indices:
+                    indices.append(idx)
+        if not indices:
+            idx_telao = getattr(telao, "_monitor_indice", None)
+            if idx_telao is None:
+                idx_telao = getattr(self, "monitor_index", None)
+            try:
+                if idx_telao is not None:
+                    indices = [int(idx_telao)]
+            except (TypeError, ValueError):
+                indices = []
+        global_oculto = bool(getattr(self, "_relogio_oculto_telao", False))
+        estados = getattr(self, "_relogio_oculto_por_monitor", None)
+        fn_oculto = getattr(self, "_relogio_oculto_do_monitor", None)
+        monitores_relogio = []
+        if indices:
+            try:
+                from navepro.core.monitores import (
+                    _monitor_por_indice,
+                    get_monitors_config,
+                )
+                detectados = get_monitors_config() or []
+            except Exception:
+                _monitor_por_indice = None
+                detectados = []
+            for idx in indices:
+                if callable(fn_oculto):
+                    try:
+                        oculto = bool(fn_oculto(idx))
+                    except Exception:
+                        oculto = global_oculto
+                elif isinstance(estados, dict) and idx in estados:
+                    oculto = bool(estados[idx])
+                else:
+                    oculto = global_oculto
+                nome = f"Monitor {idx}"
+                if callable(_monitor_por_indice):
+                    try:
+                        mon = _monitor_por_indice(detectados, idx)
+                    except Exception:
+                        mon = None
+                    if mon is not None:
+                        nome = (f"Monitor {idx} "
+                                f"({mon.name}, {mon.width}x{mon.height})")
+                monitores_relogio.append({
+                    "indice": idx,
+                    "nome": nome,
+                    "oculto": oculto,
+                })
         return {
             "ok": True,
             "config": {k: cfg.get(k) for k in padrao},
@@ -710,9 +930,10 @@ class ControleRemotoMixin:
             "cidade": getattr(self, "cidade_salva", "") or "",
             "estado": getattr(self, "estado_salvo", "") or "",
             "temperatura": temp,
-            "oculto": bool(getattr(self, "_relogio_oculto_telao", False)),
+            "oculto": global_oculto,
             "temperatura_oculta": bool(
                 getattr(self, "_temperatura_oculta_telao", False)),
+            "monitores": monitores_relogio,
         }
     def _remoto_relogio_configurar(self, dados: dict) -> dict:
         """Salva a aparência do relógio pedida pelo celular."""
@@ -789,6 +1010,82 @@ class ControleRemotoMixin:
             else:
                 self.alternar_temperatura_telao()
         return self._remoto_relogio_estado()
+    def _remoto_relogio_alternar_monitor(self, dados: dict) -> dict:
+        """Oculta/mostra o relógio somente no monitor de projeção indicado."""
+        bruto = dados.get("indice_monitor")
+        if bruto is None:
+            bruto = dados.get("monitor")
+        if bruto is None:
+            bruto = dados.get("indice")
+        try:
+            indice = int(bruto)
+        except (TypeError, ValueError):
+            return {"ok": False, "erro": "Monitor inválido."}
+        indices: list[int] = []
+        fn_indices = getattr(self, "_indices_relogio_projecao", None)
+        if callable(fn_indices):
+            try:
+                for item in fn_indices() or []:
+                    try:
+                        idx = int(item)
+                    except (TypeError, ValueError):
+                        continue
+                    if idx not in indices:
+                        indices.append(idx)
+            except Exception:
+                indices = []
+        if not indices:
+            for item in getattr(self, "monitores_projecao", []) or []:
+                try:
+                    idx = int(item)
+                except (TypeError, ValueError):
+                    continue
+                if idx not in indices:
+                    indices.append(idx)
+        if not indices:
+            return {"ok": False,
+                    "erro": "Nenhum monitor de projeção disponível."}
+        if indice not in indices:
+            return {"ok": False,
+                    "erro": f"Monitor {indice} não está na projeção."}
+        global_oculto = bool(getattr(self, "_relogio_oculto_telao", False))
+        estados = getattr(self, "_relogio_oculto_por_monitor", None)
+        fn_oculto = getattr(self, "_relogio_oculto_do_monitor", None)
+        if callable(fn_oculto):
+            try:
+                atual = bool(fn_oculto(indice))
+            except Exception:
+                atual = global_oculto
+        elif isinstance(estados, dict) and indice in estados:
+            atual = bool(estados[indice])
+        else:
+            atual = global_oculto
+        alvo = dados.get("oculto")
+        alvo = (not atual) if alvo is None else self._bool_remoto(alvo)
+        if alvo != atual:
+            alternar = getattr(self, "alternar_relogio_monitor", None)
+            if callable(alternar):
+                alternar(indice)
+            else:
+                if not isinstance(estados, dict):
+                    estados = {}
+                    try:
+                        setattr(self, "_relogio_oculto_por_monitor", estados)
+                    except Exception:
+                        pass
+                estados[indice] = bool(alvo)
+                telao = getattr(getattr(self, "player", None), "telao", None)
+                if telao is not None:
+                    aplicar = getattr(
+                        telao, "definir_relogio_oculto_no_monitor", None)
+                    if callable(aplicar):
+                        aplicar(indice, bool(alvo))
+                try:
+                    self._relogio_oculto_telao = all(
+                        bool(estados.get(i, global_oculto)) for i in indices)
+                except Exception:
+                    pass
+        return self._remoto_relogio_estado()
     def _remoto_relogio(self, dados: dict) -> dict:
         """Despacha as ações do relógio vindas do controle remoto."""
         acao = str(dados.get("acao") or "configurar").strip().lower()
@@ -798,6 +1095,8 @@ class ControleRemotoMixin:
             return self._remoto_relogio_projetar()
         if acao in ("alternar_relogio", "alternar_temperatura"):
             return self._remoto_relogio_alternar(dados, acao)
+        if acao in ("alternar_relogio_monitor", "ocultar_relogio_monitor"):
+            return self._remoto_relogio_alternar_monitor(dados)
         return {"ok": False, "erro": f"Ação de relógio inválida: {acao}"}
     def _remoto_buscar_hino(self, busca: str) -> dict:
         """Lista hinos para o celular (resumo; sem a letra completa)."""

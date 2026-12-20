@@ -11,15 +11,17 @@
   <description>
     <p>
       NavePro é um aplicativo desktop (Python/Tkinter) para projeção multimídia
-      profissional em dois monitores: o monitor principal controla tudo e o
-      segundo monitor exibe o telão (letras de hinos, versículos bíblicos e
-      mídias) em tela cheia para o público.
+      profissional em vários monitores: o monitor do operador controla tudo e um
+      ou mais monitores de projeção exibem o telão (letras de hinos, versículos
+      bíblicos e mídias) em tela cheia para o público.
     </p>
     <ul>
       <li>Hinos com CRUD, importação XML/TXT (OpenLyrics) e projeção por slides</li>
       <li>Bíblia com importação XML (Zefania), TXT e JSON (4 formatos)</li>
       <li>Anúncios com importação TXT/PDF e editor de imagem + texto</li>
       <li>Redimensionamento ao vivo da imagem e da fonte no telão</li>
+      <li>Vários monitores de projeção espelhados, com vídeo e apresentações sincronizados</li>
+      <li>Controle remoto com configuração de monitores e relógio individual por telão</li>
       <li>Ordem de Serviço (JSON) e Gerenciador de Mídia</li>
       <li>Tema claro/escuro no painel do administrador</li>
       <li>Atualização automática via GitHub Releases</li>
@@ -38,6 +40,9 @@
     <release version="2.4.9" date="2026-12-01">
       <description>
         <ul>
+          <li>Controle remoto: nova aba Monitores e API para listar e aplicar o monitor do operador e os monitores de projeção</li>
+          <li>Controle remoto: relógio individual por monitor, com estado de cada telão e ocultar/mostrar somente um monitor</li>
+          <li>Projeção: o vídeo permanece acima do relógio e do medidor durante a reprodução</li>
           <li>Prévia da projeção: a janela agora abre também para vídeos tocados pela busca do painel principal, sem depender da Ordem de Projeção</li>
           <li>Caixa "Ocultar janela do vídeo" no painel principal e na Ordem, com o mesmo estado nas duas janelas</li>
           <li>Prévia no Flatpak: sincronia e pausa corrigidas com IPC em ~/.navepro e pidfile próprio, sem conflitar com o mpv do telão</li>

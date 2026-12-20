@@ -49,6 +49,7 @@ _ACOES_POST_REMOTO: dict = {
     '/api/remoto/relogio': 'relogio',
     '/api/remoto/projecao': 'abrir_config_projecao',
     '/api/remoto/projecao/configurar': 'projecao_configurar',
+    '/api/remoto/monitores/configurar': 'monitores_configurar',
     '/api/remoto/sorteio/abrir': 'sorteio_abrir',
     '/api/remoto/sorteio/fechar': 'sorteio_fechar',
     '/api/remoto/sorteio/configurar': 'sorteio_configurar',
@@ -704,6 +705,8 @@ class ServidorAsyncHTTP:
             return ('projecao_estado', {})
         if path == '/api/remoto/projecao/imagens':
             return ('projecao_imagens', {})
+        if path == '/api/remoto/monitores':
+            return ('monitores_estado', {})
         raise KeyError(path)
 
     def _executar_remoto(self, acao: str, dados: dict) -> bytes:

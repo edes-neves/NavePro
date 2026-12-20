@@ -85,7 +85,7 @@ NavePro.py          # shell da interface: AppInterface herda os mixins de navepr
 navepro/
   __init__.py
   config.py         # APP_VERSION, GITHUB_USER/REPO, BACKEND_PORT=5897, APP_ID_FLATPAK, EXTENSOES_*
-  remoto_web.py     # página do controle remoto (HTML/CSS/JS servidos pelo servidor HTTP)
+  remoto_web.py     # página do controle remoto (HTML/CSS/JS; abas de monitores e relógio por monitor)
   ui/               # janelas grandes do painel (mixins herdados pela AppInterface)
     apoio.py        # helpers de UI compartilhados (menu de contexto, seletor de arquivos)
     navegacao.py    # closures compartilhadas: navegação de slides, indicador, A−/A+, busca com debounce
@@ -95,7 +95,7 @@ navepro/
     janela_hinos.py janela_biblia.py janela_anuncios.py
     biblia_grade.py      # Bíblia em grade (livros → capítulos → versículos), tela cheia
     janela_ordem_servico.py janela_transferencia.py gerenciador_midias.py
-    remoto.py       # controle remoto (token, despacho e handlers do celular)
+    remoto.py       # controle remoto (token, despacho, monitores/relógio por monitor e handlers do celular)
     execucao_servico.py  # execução do próximo item da Ordem de Serviço (inicia espelhamento de apresentação/PDF)
     visor_midia.py  # prévia do vídeo no PC (mpv embutido, janela topmost, sincronia)
     atualizacao.py  # janelas/flow de atualização (download, flatpak, instruções)
@@ -117,11 +117,11 @@ navepro/
   core/paths.py     # _caminho_base/_caminho_recurso (suporta PyInstaller), DATA_USER_DIR, DB_PATH
   core/player.py    # player no Windows (mpv IPC JSON, VLC/SMPlayer detectados, posiciona janela)
   core/rede.py      # _eh_loopback, _ip_da_rede
-  core/servidor_http.py  # ServidorAsyncHTTP: API de mídia + controle remoto (asyncio)
+  core/servidor_http.py  # ServidorAsyncHTTP: API de mídia + controle remoto (asyncio; monitores/relógio por monitor)
   core/servicos.py  # Ordens de Serviço (servicos.json), migração e helpers de itens
   core/slides.py    # montagem de slides (letra/anúncio) e busca por termo
   core/ssl_context.py  # contexto SSL com as CAs do sistema + helper _baixar()
-  core/telao.py     # TelaoWindow: janela de projeção (captura/espelhamento XComposite, navegação, relógio por monitor)
+  core/telao.py     # TelaoWindow: janela de projeção (captura/espelhamento XComposite, navegação, relógio por monitor, vídeo acima do relógio)
   core/telao_grupo.py  # TelaoGrupo: fachada dos telões (espelhamento, apresentação, chamadas globais/individuais)
   core/tema.py      # mapa de cores do tema claro (conversão em runtime; telão intocado)
   core/textos.py    # detecção de tipo de arquivo, acentos/normalização, _termo_like
@@ -142,7 +142,7 @@ icones/                    # PNGs dos botões (fallback; gerados por gerar_icone
 
 - `midia.db` — SQLite: tabelas `letras`, `versiculos`, `anuncios`, `midia` (+ `midia_fts`).
 - `servicos.json` — Ordem de Serviço (migrada do banco legado).
-- `config.json` — config local (cidade/estado, `monitores_projecao` como lista 1-based, player) — **ignorado do git**.
+- `config.json` — config local (cidade/estado, `monitor_operador`, `monitores_projecao` como lista 1-based, `monitor` com o primeiro telão, player) — **ignorado do git**.
 - `uploads/` — cópias das mídias importadas em anúncios.
 - `anuncios.json` — legado, migrado uma vez para `midia.db`.
 - `navepro.log` — log da aplicação (rotativo, 1 MB × 3); nível por `NAVEPRO_LOG`.
@@ -223,7 +223,21 @@ icones/                    # PNGs dos botões (fallback; gerados por gerar_icone
   Estado do relógio: `_relogio_oculto_telao` é o global (verdadeiro quando todos
   estão ocultos) e `_relogio_oculto_por_monitor` guarda a escolha individual da
   sessão; ao recriar o telão, `_aplicar_relogio_oculto_por_monitor` reaplica o
-  mapa.
+  mapa. No controle remoto, `GET /api/remoto/monitores` e
+  `POST /api/remoto/monitores/configurar` (handlers `_remoto_monitores_estado`/
+  `_remoto_monitores_configurar`) listam/salvam `monitor_operador` e
+  `monitores_projecao` (aceitam aliases `operador`/`projecao`), chamam
+  `aplicar_config_monitores_agora()` e preservam as demais chaves do config. O
+  relógio individual usa a ação `alternar_relogio_monitor` (ou
+  `ocultar_relogio_monitor`) com `indice_monitor` e `oculto` opcional;
+  `GET /api/remoto/relogio` inclui `monitores` com `indice`, `nome` e `oculto`.
+  Mantenha as ações globais e as rotas antigas sem alteração.
+- **Vídeo acima do relógio:** `TelaoWindow.preparar_video()` marca
+  `_video_ativo = True` e `restaurar_tela()` marca `False`; os guards em
+  `mostrar_relogio()`, `_avisar_fim_projecao()`, `encerrar_medidor()` e
+  `_projetar_medidor()` impedem que o relógio/medidor reapareça durante o vídeo.
+  Sempre chame `restaurar_tela()` ao parar ou falhar a abertura do player para
+  não deixar o telão oculto. Coberto por `tests/test_video_sobre_relogio.py`.
 - **Espelhamento de vídeo (2+ monitores):** exige **mpv** instalado (inclusive no
   Linux); sem ele o app avisa e mantém um player só. O mpv do primeiro monitor
   toca o áudio (mestre) e os extras rodam mudos (`--mute=yes --ao=null`) com IPC

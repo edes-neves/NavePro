@@ -35,15 +35,21 @@ A API usada (tudo com o header `X-Token`):
                                    do YouTube da programação ao fechar
   POST /api/remoto/medidor     → {qual, acao, seg?, titulo?}
   POST /api/remoto/tamanho     → {qual, acao}
-  GET  /api/remoto/relogio     → configuração e estado do relógio
+  GET  /api/remoto/relogio     → configuração e estado do relógio (inclui
+                                   estado individual de cada monitor)
   POST /api/remoto/relogio     → {acao: configurar|projetar|
-                                   alternar_relogio|alternar_temperatura}
+                                   alternar_relogio|alternar_temperatura|
+                                   alternar_relogio_monitor, indice_monitor?,
+                                   oculto?}
   GET  /api/remoto/projecao    → configuração atual da Aparência da Projeção
   POST /api/remoto/projecao    → abre no computador a janela Aparência da
                                    Projeção (com as opções da Bíblia)
   POST /api/remoto/projecao/configurar → salva a Aparência da Projeção
   GET  /api/remoto/projecao/imagens    → imagens disponíveis no computador
   POST /api/remoto/projecao/imagem     → envia do celular uma imagem de fundo
+  GET  /api/remoto/monitores   → monitores detectados e configuração atual
+  POST /api/remoto/monitores/configurar → {monitor_operador,
+                                   monitores_projecao} salva e aplica
   GET  /api/remoto/sorteio     → estado e configuração do Sorteio
   POST /api/remoto/sorteio/abrir      → abre o Sorteio
   POST /api/remoto/sorteio/fechar     → fecha o Sorteio
@@ -142,6 +148,18 @@ _REMOTO_CSS = """
            font-size: 14px; margin: 8px 0; }
   .check input { width: auto; margin: 0; }
   input[type=checkbox] { accent-color: #6e40c9; }
+  #relogio_monitores .btn { width: 100%; margin-top: 6px; }
+  .monitor-item {
+    padding: 10px 0; border-bottom: 1px solid #21262d;
+  }
+  .monitor-item:last-child { border-bottom: 0; }
+  .monitor-nome {
+    font-size: 14px; font-weight: 700; color: #c9d1d9; margin-bottom: 6px;
+    word-break: break-word;
+  }
+  .monitor-opcoes { display: flex; gap: 16px; flex-wrap: wrap; }
+  .monitor-opcoes .check { margin: 0; }
+  input[type=radio] { accent-color: #6e40c9; }
   input[type=range] { padding: 0; border: 0; background: none; margin: 0 0 8px; }
   /* Aba Bíblia em grade: livros no topo, capítulos e versículos embaixo.
      No celular tudo empilha; a partir de 640px os capítulos ficam à
@@ -376,6 +394,7 @@ document.getElementById('abas').addEventListener('click', function(e) {
   document.getElementById('aba-' + b.dataset.aba).classList.add('on');
   if (b.dataset.aba === 'sorteio') carregarConfigSorteio();
   if (b.dataset.aba === 'relogio') carregarRelogio();
+  if (b.dataset.aba === 'monitores') carregarMonitores();
 });
 
 // ── Slides ──
@@ -816,6 +835,45 @@ function relogioMostrar(j) {
     ? 'Mostrar rel\u00f3gio no tel\u00e3o' : 'Ocultar rel\u00f3gio do tel\u00e3o';
   document.getElementById('btn_ocultar_temp').textContent = j.temperatura_oculta
     ? 'Mostrar temperatura no tel\u00e3o' : 'Ocultar temperatura do tel\u00e3o';
+  relogioMostrarMonitores(j);
+}
+
+function relogioMostrarMonitores(j) {
+  var box = document.getElementById('relogio_monitores');
+  if (!box) return;
+  box.innerHTML = '';
+  var lista = (j && j.monitores) || [];
+  if (!lista.length) {
+    box.innerHTML = '<div class="vazio">Nenhum monitor de proje\u00e7\u00e3o dispon\u00edvel.</div>';
+    return;
+  }
+  lista.forEach(function(m) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn cinza';
+    var nome = m.nome || ('Monitor ' + m.indice);
+    b.textContent = m.oculto
+      ? 'Mostrar rel\u00f3gio \u2014 ' + nome
+      : 'Ocultar rel\u00f3gio \u2014 ' + nome;
+    b.onclick = function() { relogioAlternarMonitor(m.indice); };
+    box.appendChild(b);
+  });
+}
+
+function relogioAlternarMonitor(indice) {
+  var atual = RELOGIO_ESTADO || {};
+  var lista = atual.monitores || [];
+  var alvo = null;
+  for (var i = 0; i < lista.length; i++) {
+    if (Number(lista[i].indice) === Number(indice)) {
+      alvo = lista[i];
+      break;
+    }
+  }
+  var oculto = alvo ? !alvo.oculto : true;
+  relogioAcao('alternar_relogio_monitor', {
+    indice_monitor: indice, oculto: oculto
+  });
 }
 
 function carregarRelogio() {
@@ -862,6 +920,105 @@ function relogioSalvar() {
     if (j && j.ok) aviso('Apar\u00eancia do rel\u00f3gio salva', '#238636');
     relogioMostrar(j);
     atualizarEstado();
+  });
+}
+
+// ── Monitores (operador e projeção) ──
+var MONITORES_ESTADO = null;
+
+function monitoresMostrar(j) {
+  if (!j || j.ok === false) return;
+  MONITORES_ESTADO = j;
+  var box = document.getElementById('monitores_lista');
+  box.innerHTML = '';
+  var lista = j.monitores || [];
+  if (!lista.length) {
+    box.innerHTML = '<div class="vazio">Nenhum monitor detectado.</div>';
+  } else {
+    var opAtual = Number(j.monitor_operador || 0);
+    var projAtual = {};
+    (j.monitores_projecao || []).forEach(function(i) {
+      projAtual[Number(i)] = true;
+    });
+    lista.forEach(function(m) {
+      var idx = Number(m.indice);
+      var item = document.createElement('div');
+      item.className = 'monitor-item';
+      var nome = document.createElement('div');
+      nome.className = 'monitor-nome';
+      nome.textContent = (m.nome || ('Monitor ' + idx)) +
+        (m.primario ? ' \u2014 prim\u00e1rio' : '') +
+        ' (' + (m.largura || 0) + 'x' + (m.altura || 0) + ')';
+      item.appendChild(nome);
+      var opcoes = document.createElement('div');
+      opcoes.className = 'monitor-opcoes';
+      var lblOp = document.createElement('label');
+      lblOp.className = 'check';
+      var r = document.createElement('input');
+      r.type = 'radio'; r.name = 'monitor_operador'; r.value = idx;
+      r.checked = idx === opAtual;
+      lblOp.appendChild(r);
+      var spOp = document.createElement('span');
+      spOp.textContent = 'Operador';
+      lblOp.appendChild(spOp);
+      opcoes.appendChild(lblOp);
+      var lblProj = document.createElement('label');
+      lblProj.className = 'check';
+      var c = document.createElement('input');
+      c.type = 'checkbox'; c.className = 'monitor-projecao'; c.value = idx;
+      c.checked = !!projAtual[idx];
+      lblProj.appendChild(c);
+      var spProj = document.createElement('span');
+      spProj.textContent = 'Proje\u00e7\u00e3o';
+      lblProj.appendChild(spProj);
+      opcoes.appendChild(lblProj);
+      item.appendChild(opcoes);
+      box.appendChild(item);
+    });
+  }
+  var avisoEl = document.getElementById('monitores_aviso');
+  if (avisoEl) {
+    if (j.aviso) {
+      avisoEl.textContent = j.aviso;
+      avisoEl.style.display = 'block';
+    } else {
+      avisoEl.textContent = '';
+      avisoEl.style.display = 'none';
+    }
+  }
+}
+
+function carregarMonitores() {
+  apiGet('/api/remoto/monitores').then(monitoresMostrar).catch(function() {});
+}
+
+function monitoresSalvar() {
+  var box = document.getElementById('monitores_lista');
+  var opEl = box.querySelector('input[name="monitor_operador"]:checked');
+  var proj = [];
+  [].forEach.call(box.querySelectorAll('input.monitor-projecao:checked'), function(c) {
+    proj.push(Number(c.value));
+  });
+  if (!opEl) {
+    aviso('Selecione o monitor do operador.');
+    return;
+  }
+  if (!proj.length) {
+    aviso('Selecione pelo menos um monitor de proje\u00e7\u00e3o.');
+    return;
+  }
+  apiPost('/api/remoto/monitores/configurar', {
+    monitor_operador: Number(opEl.value),
+    monitores_projecao: proj
+  }).then(function(j) {
+    if (j && j.ok) {
+      aviso(j.aviso || 'Monitores salvos e aplicados', '#238636');
+      monitoresMostrar(j);
+      carregarRelogio();
+      atualizarEstado();
+    } else {
+      monitoresMostrar(j);
+    }
   });
 }
 
@@ -2395,6 +2552,7 @@ function iniciar() {
   carregarServicos();
   relogioMontarCores();
   carregarRelogio();
+  carregarMonitores();
   carregarProjecao();
   atualizarEstado();
   setInterval(atualizarEstado, 2500);
@@ -2441,6 +2599,7 @@ PAGINA = """<!DOCTYPE html>
   <button data-aba="anuncio">&#128227; An&uacute;ncio</button>
   <button data-aba="servico">&#128203; Proje&ccedil;&atilde;o</button>
   <button data-aba="relogio">&#128336; Rel&oacute;gio</button>
+  <button data-aba="monitores">&#128421; Monitores</button>
   <button data-aba="medidor">&#9201; Medidor</button>
   <button data-aba="sorteio">&#127922; Sorteio</button>
 </nav>
@@ -2722,6 +2881,15 @@ PAGINA = """<!DOCTYPE html>
     </div>
   </div>
   <div class="card">
+    <h3>Rel&oacute;gio por monitor</h3>
+    <div id="relogio_monitores"></div>
+    <div style="font-size:12px;color:#8b949e;margin-top:6px">
+      Cada bot&atilde;o afeta somente o monitor indicado; os demais continuam
+      como est&atilde;o. Proje&ccedil;&otilde;es e contagem/cron&ocirc;metro
+      n&atilde;o s&atilde;o afetados.
+    </div>
+  </div>
+  <div class="card">
     <h3>Apar&ecirc;ncia do rel&oacute;gio</h3>
     <span class="campo">Cor do rel&oacute;gio</span>
     <div class="cores" id="relogio_cores_hora"></div>
@@ -2746,6 +2914,22 @@ PAGINA = """<!DOCTYPE html>
     <input type="range" id="relogio_espacamento" min="0" max="3"
            step="0.05" oninput="relogioSlider('espacamento')">
     <button class="btn verde" style="margin-top:8px" onclick="relogioSalvar()">&#128190; Salvar apar&ecirc;ncia</button>
+  </div>
+</section>
+
+<section id="aba-monitores">
+  <div class="card">
+    <h3>Monitores</h3>
+    <div id="monitores_lista"></div>
+    <div id="monitores_aviso" class="vazio" style="display:none"></div>
+    <button class="btn verde" style="margin-top:10px;width:100%" onclick="monitoresSalvar()">&#128190; Salvar e aplicar</button>
+  </div>
+  <div class="card">
+    <div style="font-size:13px;color:#8b949e">
+      Escolha o monitor do operador e os monitores de proje&ccedil;&atilde;o.
+      As mudan&ccedil;as s&atilde;o salvas e aplicadas imediatamente; se houver
+      v&iacute;deo em execu&ccedil;&atilde;o, ele ser&aacute; parado.
+    </div>
   </div>
 </section>
 

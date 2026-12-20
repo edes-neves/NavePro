@@ -15,8 +15,9 @@ com atualização automática.
 | Área | Descrição |
 |---|---|
 | **📺 Projeção** | Letras, versículos e mídias em um ou mais monitores de projeção (telões), com fonte, cor e tamanho configuráveis. |
-| **🖥️ Vários monitores** | Escolha de vários monitores de projeção em **Configurar Monitores**; o telão Tk é espelhado em todos e vídeos/apresentações são sincronizados entre eles. |
-| **🕐 Relógio por monitor** | Oculte o relógio e a temperatura globalmente ou individualmente em cada monitor de projeção pela aba **Relógio** de **Configura Relógio**. |
+| **🖥️ Vários monitores** | Escolha de vários monitores de projeção em **Configurar Monitores** ou pelo controle remoto (aba **Monitores**); o telão Tk é espelhado em todos e vídeos/apresentações são sincronizados entre eles. |
+| **🕐 Relógio por monitor** | Oculte o relógio e a temperatura globalmente ou individualmente em cada monitor de projeção pela aba **Relógio** de **Configura Relógio** ou pelo controle remoto. |
+| **📱 Controle remoto** | Aba **Monitores** para ver e aplicar os monitores de operador/projeção, **Relógio** com controle individual por telão e acesso a hinos, Bíblia, serviço, mídias e YouTube pelo celular. |
 | **📖 Hinos / Letras** | CRUD de hinos (artista, CCLI, categoria, letra completa), importação XML/TXT (OpenLyrics), busca e projeção por slides. |
 | **✝️ Bíblia** | Importação em XML (Zefania), TXT e JSON (4 formatos), seleção versão/livro/capítulo/versículo com carga automática, busca e projeção sincronizada com o telão. |
 | **📢 Anúncios** | Texto, imagem (com ou sem texto por cima), vídeo e áudio; importação TXT/PDF/mídia; editor de imagem + texto; redimensionamento ao vivo. |
@@ -202,6 +203,17 @@ sozinho (Flatpak > Windows > AppImage; sem sinal de instalação, vale o AppImag
   ocultando/mostrando o relógio em todos os telões; os botões **individuais**
   por monitor permitem ocultar somente um telão sem afetar os demais. O estado
   individual vale para a sessão e é reaplicado se o telão for recriado.
+- Pelo **controle remoto**, a aba **Monitores** lista os monitores detectados e
+  permite salvar/aplicar o monitor do operador e a lista de projeção na hora,
+  recriando os telões. A API equivalente é `GET /api/remoto/monitores` e
+  `POST /api/remoto/monitores/configurar` com `monitor_operador` e
+  `monitores_projecao` (lista 1-based; também aceita os aliases `operador` e
+  `projecao`).
+- O relógio individual também pode ser controlado pelo celular:
+  `GET /api/remoto/relogio` devolve `monitores` com `indice`, `nome` e `oculto`;
+  `POST /api/remoto/relogio` aceita `acao` `alternar_relogio_monitor` ou
+  `ocultar_relogio_monitor`, `indice_monitor` e `oculto` opcional. Os botões e
+  ações globais continuam funcionando como antes.
 
 ### Janela Anúncios
 
@@ -527,6 +539,9 @@ temporário com o schema real (`init_db`, em `navepro/core/inicializacao.py`).
 | `test_espaco_busca.py` | Espaço no campo de busca: digitar não toca; só Enter/clique reproduzem |
 | `test_navegacao_slides.py` | Navegação de slides compartilhada entre as janelas (indicador, A−/A+) |
 | `test_remoto_despacho.py` | Despacho do controle remoto por tabela (um handler por ação) |
+| `test_remoto_monitores.py` | Controle remoto/API de monitores: listar, validar e salvar operador e projeção |
+| `test_remoto_relogio_monitor.py` | Controle remoto do relógio individual por monitor |
+| `test_video_sobre_relogio.py` | Vídeo permanece acima do relógio durante a reprodução e ao encerrar |
 | `test_seguranca_http.py` | Servidor HTTP: token, Host local (DNS rebinding), CORS e limites de corpo |
 | `test_transferencia.py` | Exportação/importação `.navepro` (zip-slip, backup e migração) |
 | `test_servicos_json.py` | Ordens de Serviço em `servicos.json` (migração e backup do corrompido) |
@@ -584,6 +599,16 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ### 2.4.9
 
+- **Controle remoto — monitores**: nova aba **Monitores** e endpoints
+  `GET /api/remoto/monitores` / `POST /api/remoto/monitores/configurar` para
+  listar e aplicar o monitor do operador e os monitores de projeção.
+- **Controle remoto — relógio por monitor**: `GET /api/remoto/relogio` informa o
+  estado de cada telão e `POST /api/remoto/relogio` aceita
+  `alternar_relogio_monitor`/`ocultar_relogio_monitor` para ocultar ou mostrar
+  somente um monitor.
+- **Projeção — vídeo acima do relógio**: durante a reprodução de um vídeo o
+  relógio e o medidor não cobrem mais o telão; o relógio só volta ao encerrar
+  ou restaurar a tela.
 - **Prévia da projeção na busca do painel**: a janela de prévia do vídeo
   agora abre também para mídias tocadas pela busca do painel principal, sem
   depender da Ordem de Projeção aberta.

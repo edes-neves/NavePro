@@ -359,6 +359,7 @@ class TelaoWindow:
         self._current_text: str = ""
         self._current_temp: str = ""
         self._is_visible: bool = True
+        self._video_ativo: bool = False
         self.main_frame = tk.Frame(self.root, bg='black')
         self.main_frame.pack(fill='both', expand=True)
         self.canvas = tk.Canvas(self.main_frame, bg='black', highlightthickness=0)
@@ -719,8 +720,14 @@ class TelaoWindow:
         self._font_temp_exib_texto = temperatura
         return fonte
     def mostrar_relogio(self, texto: str, temperatura: str = "") -> None:
-        """Exibe relógio e temperatura no telão (só redesenha se mudou)."""
+        """Exibe relógio e temperatura no telão (só redesenha se mudou).
+
+        Durante um vídeo/apresentação em execução não redesenha nada: o
+        player precisa permanecer por cima até ``restaurar_tela``.
+        """
         if not self.rodando or not self._raiz_viva():
+            return
+        if getattr(self, "_video_ativo", False):
             return
         if not self.mostrando_relogio:
             # Durante projeções (slides/vídeo/texto/imagem/medidor) o relógio
@@ -859,9 +866,15 @@ class TelaoWindow:
         except tk.TclError:
             return False
     def preparar_video(self) -> None:
-        """Prepara para exibição de vídeo (esconde o telão)."""
+        """Prepara para exibição de vídeo (esconde o telão).
+
+        Marca que há vídeo/apresentação em execução para que o relógio e os
+        medidores não sejam reexibidos por cima do player até
+        ``restaurar_tela``.
+        """
         if not self._raiz_viva():
             return
+        self._video_ativo = True
         parar_espelho = getattr(self, "parar_espelhamento_tela", None)
         if parar_espelho is not None:
             parar_espelho()
@@ -893,6 +906,7 @@ class TelaoWindow:
         """
         if not self._raiz_viva():
             return
+        self._video_ativo = False
         parar_espelho = getattr(self, "parar_espelhamento_tela", None)
         if parar_espelho is not None:
             parar_espelho()
@@ -2679,7 +2693,13 @@ class TelaoWindow:
         """
         self._ao_encerrar_projecao = callback
     def _avisar_fim_projecao(self) -> None:
-        """Informa ao operador que a projeção terminou (para devolver foco)."""
+        """Informa ao operador que a projeção terminou (para devolver foco).
+
+        Fica silencioso enquanto um vídeo está ativo; o aviso acontece no
+        ``restaurar_tela`` ao fim do vídeo.
+        """
+        if getattr(self, "_video_ativo", False):
+            return
         cb = getattr(self, "_ao_encerrar_projecao", None)
         if cb is None:
             return
@@ -2862,6 +2882,7 @@ class TelaoWindow:
         """
         if not self._raiz_viva():
             return
+        video_ativo = bool(getattr(self, "_video_ativo", False))
         # Cancela retorno automático anterior (re-projeção)
         if getattr(self, "_proj_timer", None) is not None:
             try:
@@ -2876,14 +2897,15 @@ class TelaoWindow:
         self.mostrando_letra = True
         self._em_slides = False
         self.mostrando_relogio = False
-        if not self._is_visible:
-            self.root.deiconify()
-            self._is_visible = True
-        # Transparência igual à do relógio (opaco se fundo_opaco)
-        alpha = 1.0 if cfg.get("fundo_opaco") else self._alpha_relogio()
-        if self._current_alpha != alpha:
-            self.root.attributes('-alpha', alpha)
-            self._current_alpha = alpha
+        if not video_ativo:
+            if not self._is_visible:
+                self.root.deiconify()
+                self._is_visible = True
+            # Transparência igual à do relógio (opaco se fundo_opaco)
+            alpha = 1.0 if cfg.get("fundo_opaco") else self._alpha_relogio()
+            if self._current_alpha != alpha:
+                self.root.attributes('-alpha', alpha)
+                self._current_alpha = alpha
         # Fundo (cor lisa; imagem de fundo não é usada nos medidores)
         cor_fundo = cfg.get("cor_fundo", "#000000")
         if getattr(self, "_fundo_imagem_item", None) is not None:
@@ -2897,7 +2919,8 @@ class TelaoWindow:
         self.root.configure(bg=cor_fundo)
         self.main_frame.configure(bg=cor_fundo)
         self.canvas.configure(bg=cor_fundo)
-        self._elevar_para_projecao()
+        if not video_ativo:
+            self._elevar_para_projecao()
         w = self.canvas.winfo_width() or self._monitor.width
         h = self.canvas.winfo_height() or self._monitor.height
         if w < 100 or h < 100:
@@ -3042,12 +3065,20 @@ class TelaoWindow:
         except tk.TclError:
             pass
     def encerrar_medidor(self) -> None:
-        """Encerra o medidor ativo e volta o relógio + temperatura ao telão."""
+        """Encerra o medidor ativo e volta o relógio + temperatura ao telão.
+
+        Se um vídeo estiver em execução, apenas limpa o medidor e mantém o
+        telão oculto; o relógio só aparece quando o vídeo terminar.
+        """
         self._modo_extra = None
         self._sub_cfg_medidor = None
         # Desliga o retorno do operador: sem isso, uma projeção que estava
         # na tela (slide) terminaria e o medidor já encerrado voltaria.
         self._ao_voltar_relogio = None
+        if getattr(self, "_video_ativo", False):
+            if getattr(self, "mostrando_letra", False):
+                self.parar_projecao()
+            return
         if getattr(self, "mostrando_letra", False):
             self.parar_projecao()
         else:
