@@ -211,5 +211,32 @@ check("fim do vídeo mostra o medidor que estava ativo",
       and t.root.deiconified == 1 and t.elevacoes == [True]
       and t._modo_extra == "contagem")
 
+# 4) Apresentação externa: preparar_apresentacao NÃO marca vídeo ativo.
+#    Bug da 2.5.0: abrir PowerPoint/Impress chamava preparar_video, deixando
+#    _video_ativo=True durante toda a apresentação; ao encerrar um versículo
+#    projetado por cima, mostrar_relogio e _avisar_fim_projecao retornavam
+#    cedo e o foco nunca voltava para a apresentação.
+t = _novo_telao()
+avisos_fim = []
+t._ao_encerrar_projecao = lambda: avisos_fim.append("fim")
+t.preparar_apresentacao()
+check("preparar_apresentacao oculta o telão sem marcar vídeo ativo",
+      t._video_ativo is False and t._is_visible is False
+      and t._current_alpha == 0.0 and t.mostrando_relogio is False
+      and t.root.withdrawn == 1)
+# Simula a projeção de um versículo/slide sobre a apresentação e o término.
+t.mostrando_letra = True
+t.mostrando_relogio = False
+t._em_slides = True
+t._slides = ["verso"]
+t._slide_index = 0
+t._is_visible = True
+t._current_alpha = 0.55
+t.parar_projecao()
+check("fim do versículo devolve o foco e restaura o relógio",
+      avisos_fim == ["fim"] and t._video_ativo is False
+      and t.mostrando_relogio is True,
+      f"avisos={avisos_fim} video={t._video_ativo}")
+
 print("\n" + ("TODOS OS CASOS PASSARAM" if not falhas else f"FALHAS: {falhas}"))
 sys.exit(1 if falhas else 0)

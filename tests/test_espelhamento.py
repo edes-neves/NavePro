@@ -384,6 +384,9 @@ try:
         def preparar_video(self):
             self.chamadas.append("preparar_video")
 
+        def preparar_apresentacao(self):
+            self.chamadas.append("preparar_apresentacao")
+
         def restaurar_tela(self):
             self.chamadas.append("restaurar_tela")
 
@@ -429,7 +432,9 @@ try:
           and e1.iniciados == [bbox_esperado]
           and e2.iniciados == [bbox_esperado]
           and getattr(prim, "_espelho_apresentacao_principal", False) is True
-          and "preparar_video" in prim.chamadas)
+          and "preparar_apresentacao" in prim.chamadas
+          and "preparar_video" not in prim.chamadas,
+          str(prim.chamadas))
     g.update()
     check("update do grupo bombeia quadros dos extras",
           e1.bombeou == 1 and e2.bombeou == 1

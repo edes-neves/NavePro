@@ -115,6 +115,11 @@ class TelaoGrupo:
         self.parar_espelhamento_apresentacao()
         self._chamar_em_todos("preparar_video")
 
+    def preparar_apresentacao(self) -> None:
+        """Oculta os telões para uma apresentação externa (sem marcar vídeo)."""
+        self.parar_espelhamento_apresentacao()
+        self._chamar_em_todos("preparar_apresentacao")
+
     def restaurar_tela(self) -> None:
         """Restaura os telões (e encerra eventual espelho de apresentação)."""
         self.parar_espelhamento_apresentacao()
@@ -145,7 +150,11 @@ class TelaoGrupo:
                     int(monitor.y) + int(monitor.height))
         except (AttributeError, TypeError, ValueError):
             return False
-        preparar = getattr(principal, "preparar_video", None)
+        preparar = getattr(principal, "preparar_apresentacao", None)
+        if not callable(preparar):
+            # Compatibilidade com telões/fakes antigos que só têm
+            # preparar_video; o TelaoWindow real tem preparar_apresentacao.
+            preparar = getattr(principal, "preparar_video", None)
         if callable(preparar):
             try:
                 preparar()

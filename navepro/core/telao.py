@@ -722,8 +722,11 @@ class TelaoWindow:
     def mostrar_relogio(self, texto: str, temperatura: str = "") -> None:
         """Exibe relógio e temperatura no telão (só redesenha se mudou).
 
-        Durante um vídeo/apresentação em execução não redesenha nada: o
-        player precisa permanecer por cima até ``restaurar_tela``.
+        Durante um vídeo em execução não redesenha nada: o player precisa
+        permanecer por cima até ``restaurar_tela``. Numa apresentação
+        externa (PowerPoint/Impress), o telão principal continua oculto
+        enquanto os telões extras espelham a tela (ver
+        ``_espelho_apresentacao_principal``).
         """
         if not self.rodando or not self._raiz_viva():
             return
@@ -740,7 +743,7 @@ class TelaoWindow:
             # O telão principal precisa continuar oculto enquanto a
             # apresentação externa estiver em curso (o relógio só voltaria a
             # cobri-la); os extras retomam o espelho da tela.
-            self.preparar_video()
+            self.preparar_apresentacao()
             return
         if getattr(self, "_espelho_tela_ativo", False):
             retomar = getattr(self, "_retomar_espelhamento_tela", None)
@@ -875,6 +878,37 @@ class TelaoWindow:
         if not self._raiz_viva():
             return
         self._video_ativo = True
+        parar_espelho = getattr(self, "parar_espelhamento_tela", None)
+        if parar_espelho is not None:
+            parar_espelho()
+        self._desativar_topmost_projecao()
+        self.mostrando_relogio = False
+        if self._current_alpha != 0.0:
+            try:
+                self.root.attributes('-alpha', 0.0)
+            except tk.TclError:
+                return
+            self._current_alpha = 0.0
+        if self._is_visible:
+            try:
+                self.root.withdraw()
+            except tk.TclError:
+                pass
+            self._is_visible = False
+    def preparar_apresentacao(self) -> None:
+        """Esconde o telão para exibir uma apresentação externa.
+
+        Diferente de ``preparar_video``, NÃO liga ``_video_ativo``: a
+        apresentação (PowerPoint/Impress/PDF) não é mídia tocando no player.
+        Assim, projetar versículos/slides por cima dela continua funcionando
+        e, ao encerrar a projeção, o relógio pode ser restaurado e o foco
+        volta para a apresentação (``_avisar_fim_projecao``). Antes esse
+        caminho chamava ``preparar_video``, deixando ``_video_ativo`` preso
+        durante toda a apresentação e bloqueando o retorno do foco.
+        """
+        if not self._raiz_viva():
+            return
+        self._video_ativo = False
         parar_espelho = getattr(self, "parar_espelhamento_tela", None)
         if parar_espelho is not None:
             parar_espelho()

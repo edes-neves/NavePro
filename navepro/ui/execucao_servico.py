@@ -216,7 +216,12 @@ class ExecucaoServicoMixin:
                 # apresentação, visualizador padrão para PDF), escondendo
                 # o telão enquanto estiver aberta.
                 self.player._matar_processo()
-                self.player.telao.preparar_video()
+                preparar_apresentacao = getattr(
+                    self.player.telao, "preparar_apresentacao", None)
+                if callable(preparar_apresentacao):
+                    preparar_apresentacao()
+                else:
+                    self.player.telao.preparar_video()
                 _cmd_apres = _comando_apresentacao(
                     caminho, windows=_eh_windows(), flatpak=_eh_flatpak())
                 _env_apres = _ambiente_sem_appimage()

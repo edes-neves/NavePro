@@ -299,6 +299,10 @@ check("NavePro devolve o foco quando a projeção termina",
       and "_focar_apresentacao(alvo)" in src_nave)
 check("NavePro re-registra o foco no telão recriado",
       "_registrar_foco_apresentacao_telao(novo_telao)" in src_nave)
+check("abertura de apresentação oculta o telão sem marcar vídeo ativo",
+      "preparar_apresentacao" in src_exec
+      and "preparar_apresentacao" in nos_telao
+      and "def preparar_apresentacao" in src_telao)
 
 print("\n" + ("TODOS OS CASOS PASSARAM" if not falhas else f"FALHAS: {falhas}"))
 sys.exit(1 if falhas else 0)
