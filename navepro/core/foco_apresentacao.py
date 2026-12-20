@@ -102,7 +102,11 @@ def _pontuar_janela(janela: dict, alvo: dict) -> int:
         pontos = max(pontos, 100)
     if any(marca in titulo for marca in _MARCAS_TITULO):
         pontos = max(pontos, 60)
-    if processo in _PROCESSOS_APRESENTACAO:
+    # No Flatpak o player roda no host e o /proc do sandbox não enxerga o
+    # processo; a classe X11 (ex.: libreoffice/soffice) continua visível e
+    # mantém a mesma pontuação que o nome do processo dava no AppImage/.exe.
+    if (processo in _PROCESSOS_APRESENTACAO
+            or any(marca in classe for marca in _PROCESSOS_APRESENTACAO)):
         pontos = max(pontos, 50)
     if pontos < 0:
         return -1

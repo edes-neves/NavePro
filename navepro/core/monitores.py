@@ -3,6 +3,7 @@
 Extraído de NavePro.py sem alterar o comportamento (ver AGENTS.md).
 """
 
+import shutil
 import subprocess
 import time
 import tkinter as tk
@@ -14,7 +15,11 @@ except ImportError:
     _HAS_SCREENINFO = False
 
 from navepro.config import CACHE_TTL_SEGUNDOS
-from navepro.core.ambiente import _ambiente_sem_appimage, _eh_linux
+from navepro.core.ambiente import (
+    _ambiente_sem_appimage,
+    _eh_flatpak,
+    _eh_linux,
+)
 from navepro.core.log import get_logger
 
 log = get_logger("monitores")
@@ -80,35 +85,43 @@ def get_monitors_config() -> list[MonitorInfo]:
     # evita o palpite de metades iguais quando há telões com resoluções
     # diferentes (ex.: 1920x1080 + 1280x720).
     # No Windows nenhuma dessas ferramentas existe — o screeninfo/cTk dão conta.
+    # No Flatpak o sandbox não traz o binário xrandr; nesse caso o comando
+    # roda no host via flatpak-spawn, como os players e o yt-dlp.
     if _eh_linux():
-        try:
-            result = subprocess.run(
-                ['xrandr'], capture_output=True, text=True, timeout=5,
-                env=_ambiente_sem_appimage()
-            )
-            connected: list[MonitorInfo] = []
-            for line in result.stdout.split('\n'):
-                if ' connected' in line and '+' in line:
-                    parts = line.split()
-                    primary = ' primary' in line
-                    for p in parts:
-                        if 'x' in p and '+' in p:
-                            size_pos = p.split('+')
-                            if len(size_pos) >= 3:
-                                size = size_pos[0].split('x')
-                                x, y = int(size_pos[1]), int(size_pos[2])
-                                w, h = int(size[0]), int(size[1])
-                                connected.append(
-                                    MonitorInfo(x, y, w, h, parts[0], primary=primary)
-                                )
-                            break
-            if connected:
-                connected.sort(key=lambda m: (m.x, m.y))
-                _MONITORS_CACHE = (time.time(), connected)
-                log.info(f"✅ xrandr: {len(connected)} monitor(es) detectado(s)")
-                return connected
-        except Exception as e:
-            log.warning(f"⚠️ xrandr: {e}")
+        comandos_xrandr = []
+        if shutil.which('xrandr'):
+            comandos_xrandr.append(['xrandr'])
+        if _eh_flatpak() and shutil.which('flatpak-spawn'):
+            comandos_xrandr.append(['flatpak-spawn', '--host', 'xrandr'])
+        for comando in comandos_xrandr:
+            try:
+                result = subprocess.run(
+                    comando, capture_output=True, text=True, timeout=5,
+                    env=_ambiente_sem_appimage()
+                )
+                connected: list[MonitorInfo] = []
+                for line in result.stdout.split('\n'):
+                    if ' connected' in line and '+' in line:
+                        parts = line.split()
+                        primary = ' primary' in line
+                        for p in parts:
+                            if 'x' in p and '+' in p:
+                                size_pos = p.split('+')
+                                if len(size_pos) >= 3:
+                                    size = size_pos[0].split('x')
+                                    x, y = int(size_pos[1]), int(size_pos[2])
+                                    w, h = int(size[0]), int(size[1])
+                                    connected.append(
+                                        MonitorInfo(x, y, w, h, parts[0], primary=primary)
+                                    )
+                                break
+                if connected:
+                    connected.sort(key=lambda m: (m.x, m.y))
+                    _MONITORS_CACHE = (time.time(), connected)
+                    log.info(f"✅ xrandr: {len(connected)} monitor(es) detectado(s)")
+                    return connected
+            except Exception as e:
+                log.warning(f"⚠️ xrandr: {e}")
 
     # Método 3: tkinter + heurística de largura (apenas último recurso)
     try:

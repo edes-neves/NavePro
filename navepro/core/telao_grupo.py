@@ -30,7 +30,7 @@ class TelaoGrupo:
         object.__setattr__(self, "_espelhamento_apresentacao_ativo", False)
         for telao in object.__getattribute__(self, "_teloes"):
             try:
-                setattr(telao, "_telao_grupo", self)
+                telao._telao_grupo = self
             except Exception:
                 pass
 
@@ -159,8 +159,7 @@ class TelaoGrupo:
             try:
                 if iniciar(bbox):
                     try:
-                        setattr(extra, "_espelho_alvo_apresentacao",
-                                alvo_apresentacao)
+                        extra._espelho_alvo_apresentacao = alvo_apresentacao
                     except Exception:
                         pass
                     iniciados += 1
@@ -170,7 +169,7 @@ class TelaoGrupo:
             return False
         object.__setattr__(self, "_espelhamento_apresentacao_ativo", True)
         try:
-            setattr(principal, "_espelho_apresentacao_principal", True)
+            principal._espelho_apresentacao_principal = True
         except Exception:
             pass
         return True
@@ -183,7 +182,7 @@ class TelaoGrupo:
         object.__setattr__(self, "_espelhamento_apresentacao_ativo", False)
         if teloes:
             try:
-                setattr(teloes[0], "_espelho_apresentacao_principal", False)
+                teloes[0]._espelho_apresentacao_principal = False
             except Exception:
                 pass
         if not ativo:

@@ -252,9 +252,11 @@ sozinho (Flatpak > Windows > AppImage; sem sinal de instalação, vale o AppImag
 ### ▶️ Reproduzir vídeos do YouTube (yt-dlp)
 
 Para tocar um vídeo do **YouTube** dentro do app (itens **YouTube** da Ordem de
-Serviço) é preciso ter o **yt-dlp** instalado no sistema: ele baixa o stream que
-o **mpv** exibe no telão. O NavePro **não** instala nem atualiza o yt-dlp sozinho
-(é pacote do sistema) e avisa na tela quando ele está ausente ou desatualizado.
+Serviço), o **mpv** exibe o telão e o **yt-dlp** baixa o stream. O NavePro baixa
+e usa automaticamente o binário oficial atualizado do **yt-dlp** e, quando o
+YouTube exige um runtime JavaScript, o **Deno** em `~/.navepro/bin`. Se o
+YouTube recusar um vídeo por versão antiga, o app atualiza o yt-dlp e tenta de
+novo. As instalações do sistema continuam funcionando como alternativa.
 
 **Debian / Ubuntu e derivados** (recomendado usar o binário oficial, sempre o
 mais recente — o pacote do repositório costuma ficar para trás e falhar no YouTube):
@@ -284,10 +286,11 @@ seguido da tecla **Enter**:
 winget install yt-dlp.yt-dlp
 ```
 
-> O yt-dlp muda com frequência para acompanhar as mudanças do YouTube. Se o vídeo
-> parar de tocar, **atualize o yt-dlp** primeiro (`sudo yt-dlp -U` no binário
+> O yt-dlp muda com frequência para acompanhar as mudanças do YouTube. O NavePro
+> tenta renovar o yt-dlp oficial em `~/.navepro/bin` sozinho; se o vídeo ainda
+> falhar, atualize também a cópia do sistema (`sudo yt-dlp -U` no binário
 > oficial, `sudo dnf upgrade yt-dlp` no Fedora, `sudo pacman -Syu yt-dlp` no Arch
-> e `winget upgrade yt-dlp.yt-dlp` no Windows).
+> e `winget upgrade yt-dlp.yt-dlp` no Windows) ou limpe `~/.navepro/bin`.
 
 ### 🔄 Transferir anúncios e Ordem de Serviço
 
@@ -548,6 +551,7 @@ temporário com o schema real (`init_db`, em `navepro/core/inicializacao.py`).
 | `test_tema_widget.py` | Tema claro/escuro do painel (mapa de cores em runtime) |
 | `test_espelhamento.py` | Vários monitores: grupo de telões, vídeo mpv sincronizado, captura XComposite, espelhamento de apresentação e navegação por teclado |
 | `test_relogio_individual.py` | Relógio individual por monitor: botões na configuração, estado global × individual e recriação do telão |
+| `test_flatpak_compat.py` | Flatpak 2.5.0: xrandr no host, IPC/pidfiles do mpv espelhado, apresentação sem `/proc` do host e manifesto/metainfo da release |
 
 Duas suítes de verificação ligam o código à máquina e servem quando o problema só
 aparece na tela:
@@ -597,18 +601,43 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ## 📜 Histórico recente
 
-### 2.4.9
+### 2.5.0
 
-- **Controle remoto — monitores**: nova aba **Monitores** e endpoints
-  `GET /api/remoto/monitores` / `POST /api/remoto/monitores/configurar` para
-  listar e aplicar o monitor do operador e os monitores de projeção.
-- **Controle remoto — relógio por monitor**: `GET /api/remoto/relogio` informa o
+- **Vários monitores de projeção**: escolha o monitor do operador e um ou mais
+  monitores de projeção (3+ telas) em **Configurar Monitores** ou pelo controle
+  remoto; o telão Tk é espelhado em todos os monitores escolhidos e a mudança
+  é aplicada na hora, sem reiniciar. A navegação por teclado em qualquer telão
+  avança todos juntos.
+- **Espelhamento de vídeo**: com 2+ monitores de projeção e o **mpv** instalado,
+  cada telão recebe um player sincronizado em posição, pausa e volume; o
+  primeiro toca o áudio e os demais ficam mudos. Sem mpv, o app avisa e mantém
+  a reprodução em um monitor.
+- **Espelhamento de apresentações e PDF**: apresentações externas abertas pela
+  Ordem de Serviço são capturadas e repetidas nos telões extras, com backend
+  XComposite no GNOME/Wayland/XWayland e fallbacks para X11/Windows.
+- **Relógio individual por monitor**: a aba **Relógio** de **Configurar Relógio**
+  ganhou botões individuais por telão, mantendo o botão global existente.
+- **Controle remoto — monitores e relógio por monitor**: nova aba **Monitores**
+  e endpoints `GET /api/remoto/monitores` / `POST /api/remoto/monitores/configurar`
+  para listar e aplicar operador/projeção. `GET /api/remoto/relogio` informa o
   estado de cada telão e `POST /api/remoto/relogio` aceita
   `alternar_relogio_monitor`/`ocultar_relogio_monitor` para ocultar ou mostrar
   somente um monitor.
 - **Projeção — vídeo acima do relógio**: durante a reprodução de um vídeo o
   relógio e o medidor não cobrem mais o telão; o relógio só volta ao encerrar
   ou restaurar a tela.
+- **YouTube — Deno e atualização automática do yt-dlp**: o app baixa e usa o
+  runtime **Deno** e o **yt-dlp** oficial atual em `~/.navepro/bin`; quando o
+  YouTube recusa um vídeo por versão antiga, o yt-dlp é atualizado e a
+  reprodução é tentada de novo automaticamente.
+- **Prévia do vídeo**: a janela abre maximizada no monitor do operador e o
+  botão **Restaurar** volta ao tamanho pequeno anterior (400×300).
+- **Flatpak**: espelhamento de vídeo (instâncias mpv no host com IPC/pidfiles
+  compartilhados em `~/.navepro`) e de apresentações (XComposite), detecção de
+  monitores com fallback de `xrandr` no host, além do yt-dlp/Deno no host.
+
+### 2.4.9
+
 - **Prévia da projeção na busca do painel**: a janela de prévia do vídeo
   agora abre também para mídias tocadas pela busca do painel principal, sem
   depender da Ordem de Projeção aberta.

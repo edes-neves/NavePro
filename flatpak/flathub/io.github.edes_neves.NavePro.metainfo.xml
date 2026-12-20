@@ -11,15 +11,17 @@
   <description>
     <p>
       NavePro é um aplicativo desktop (Python/Tkinter) para projeção multimídia
-      profissional em dois monitores: o monitor principal controla tudo e o
-      segundo monitor exibe o telão (letras de hinos, versículos bíblicos e
-      mídias) em tela cheia para o público.
+      profissional em vários monitores: o monitor do operador controla tudo e um
+      ou mais monitores de projeção exibem o telão (letras de hinos, versículos
+      bíblicos e mídias) em tela cheia para o público.
     </p>
     <ul>
       <li>Hinos com CRUD, importação XML/TXT (OpenLyrics) e projeção por slides</li>
       <li>Bíblia com importação XML (Zefania), TXT e JSON (4 formatos)</li>
       <li>Anúncios com importação TXT/PDF e editor de imagem + texto</li>
       <li>Redimensionamento ao vivo da imagem e da fonte no telão</li>
+      <li>Vários monitores de projeção espelhados, com vídeo e apresentações sincronizados</li>
+      <li>Controle remoto com configuração de monitores e relógio individual por telão</li>
       <li>Ordem de Serviço (JSON) e Gerenciador de Mídia</li>
       <li>Tema claro/escuro no painel do administrador</li>
       <li>Atualização automática via GitHub Releases</li>
@@ -35,6 +37,121 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.5.0" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Vários monitores de projeção: escolha do monitor do operador e da lista de telões, com espelhamento do conteúdo do telão e aplicação imediata sem reiniciar</li>
+          <li>Espelhamento de vídeo em vários monitores com mpv sincronizado (posição, pausa e volume; extras mudos)</li>
+          <li>Espelhamento de apresentações e PDF nos telões extras, com captura XComposite no GNOME/Wayland/XWayland e fallbacks para X11/Windows</li>
+          <li>Relógio individual por monitor na configuração e no controle remoto; nova aba Monitores e APIs de monitores e relógio por monitor</li>
+          <li>Vídeo permanece acima do relógio e do medidor durante a reprodução</li>
+          <li>YouTube: baixa e usa automaticamente o runtime Deno e o yt-dlp oficial atualizado, tentando de novo após falha por versão antiga</li>
+          <li>Prévia do vídeo abre maximizada; o botão Restaurar volta ao tamanho pequeno anterior</li>
+          <li>Flatpak: espelhamento de vídeo e apresentações, detecção de monitores com fallback de xrandr no host e yt-dlp/Deno executados no host</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.9" date="2026-12-01">
+      <description>
+        <ul>
+          <li>Prévia da projeção: a janela agora abre também para vídeos tocados pela busca do painel principal, sem depender da Ordem de Projeção</li>
+          <li>Caixa "Ocultar janela do vídeo" no painel principal e na Ordem, com o mesmo estado nas duas janelas</li>
+          <li>Prévia no Flatpak: sincronia e pausa corrigidas com IPC em ~/.navepro e pidfile próprio, sem conflitar com o mpv do telão</li>
+          <li>Licença: o teste de 30 dias não reinicia mais quando o ID da máquina muda entre pacotes, runtime ou atualização</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.8" date="2026-11-30">
+      <description>
+        <ul>
+          <li>Prévia da projeção no PC: janela independente (400x300) no canto inferior direito do monitor, com Play/Pause, Parar, minimizar, maximizar e tela cheia (F11/duplo clique)</li>
+          <li>Prévia sincronizada com o player do telão, corrigindo desvios por busca de posição e ajuste de velocidade</li>
+          <li>Prévia sempre acima das janelas do NavePro, com fallback para WMs que ignoram -topmost (Ubuntu 26.04)</li>
+          <li>Caixa "Ocultar janela do vídeo" na Ordem de Projeção</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.7" date="2026-11-29">
+      <description>
+        <ul>
+          <li>Controle remoto: painel inferior com prévia do vídeo em reprodução (mudo) ou animação para música, com Play/Pause e Parar</li>
+          <li>Prévia do vídeo acompanha a posição real do computador e corrige pequenos desvios de sincronia</li>
+          <li>Executar um item da Ordem de Projeção pelo celular agora pede confirmação, evitando toques acidentais</li>
+          <li>Itens marcados como reproduzidos ficam em sincronia entre o computador e o celular, nos dois sentidos</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.6" date="2026-11-26">
+      <description>
+        <ul>
+          <li>Apresentações: ao terminar um vídeo ou áudio, o foco volta sozinho ao PowerPoint/Impress e a apresentação continua respondendo sem clique</li>
+          <li>Vários vídeos em sequência e a parada manual do player também devolvem o foco à apresentação</li>
+          <li>Painel do operador permanece no monitor primário no GNOME 51 (mutter 51), sem pular para o telão</li>
+          <li>Licença/teste no Flatpak: ID de máquina estável; o teste de 30 dias conta de verdade e a licença reconhece a máquina</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.5" date="2026-11-22">
+      <description>
+        <ul>
+          <li>Ordem de Projeção: cartões abrem sem piscar, durações com concorrência limitada e consultas de banco agrupadas</li>
+          <li>Ordem de Projeção: arraste mais rápido e seleção/marcação de reproduzido atualiza só o cartão afetado</li>
+          <li>Marcar reproduzidos: cliques agrupados num único salvamento, sem sobrescrever alterações do controle remoto ou da execução</li>
+          <li>YouTube: colar a URL consulta título/duração quase de imediato e o salvamento reaproveita a consulta em andamento</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.4" date="2026-11-20">
+      <description>
+        <ul>
+          <li>Espaço em Cidade/UF/busca não reativa mais a última mídia da Ordem de Projeção; o timer de foco não rouba o cursor de Cidade/UF</li>
+          <li>Clima: PR e PA não se confundem e cidades/ruas/lojas/distritos homônimos não geram temperatura</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.3" date="2026-11-20">
+      <description>
+        <ul>
+          <li>Tema automático: o painel segue o tema claro/escuro do sistema e pode ser fixado em claro ou escuro</li>
+          <li>Atalhos de teclado globais (Ctrl+B/L/A/S/G/F/T, F11 e Espaço) e janela de dicas reabrível pelo menu Visualizar</li>
+          <li>Temperatura no telão: mensagens de erro/rede em fonte de texto e ajuste à largura; falha de rede mostra Verifique a rede!</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.2" date="2026-11-18">
+      <description>
+        <ul>
+          <li>YouTube: quando o site pede verificação anti-bot, tenta novamente com outro cliente e usa cookies exportados em ~/.navepro/youtube_cookies.txt</li>
+          <li>YouTube: barra de progresso por fase (vídeo + áudio) e vídeos marcados para manter preservados entre sessões</li>
+          <li>Tema claro: janelas sem piscar, centralizadas e com faixas de seção finas</li>
+          <li>Ordem de Serviço: o campo Programação mostra apenas o nome digitado, sem número automático</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.1" date="2026-11-17">
+      <description>
+        <ul>
+          <li>YouTube: corrige o erro 403/formatos no Ubuntu 26.04 baixando e usando o yt-dlp oficial atualizado e o runtime Deno automaticamente</li>
+          <li>YouTube: barra de progresso com porcentagem, velocidade e tempo restante; download mais rápido com fragmentos em paralelo e limite de 1080p</li>
+          <li>Ordem de Projeção: programações separadas por dia da semana (Domingo a Sábado), campo Programação e botão + Nova Projeção</li>
+          <li>Ordem de Projeção: itens reproduzidos ficam tachados e com a caixa marcada ao terminar; opção Marcar reproduzidos no topo</li>
+          <li>Controle remoto: dias da semana, opção Marcar reproduzidos e caixa por item com o mesmo estado do computador</li>
+          <li>Anúncios: no modo demonstração a janela Anúncios projeta todos os slides, mantendo a marca d'água</li>
+          <li>Licença: período de teste passa de 10 para 30 dias</li>
+        </ul>
+      </description>
+    </release>
+    <release version="2.4.0" date="2026-11-16">
+      <description>
+        <ul>
+          <li>Build protegido: licenciamento ofuscado com PyArmor no .exe e no AppImage</li>
+          <li>Licença: licenca.key lido/gravado em pasta gravável do usuário (~/.config/NavePro ou %APPDATA%\NavePro)</li>
+          <li>Release automatizado: .exe, AppImage e Flatpak publicados juntos na tag</li>
+          <li>YouTube: vídeo baixado para tocar do computador e removido ao fechar o app</li>
+          <li>Licença: seletor de arquivo oculta pastas e arquivos com ponto</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.3.8" date="2026-11-13">
       <description>
         <ul>

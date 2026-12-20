@@ -16,7 +16,6 @@ RAIZ = os.path.dirname(_AQUI)
 sys.path.insert(0, RAIZ)
 sys.path.insert(0, _AQUI)
 
-from fixture_log import log  # noqa: E402
 from navepro.core import monitores as monitores_mod  # noqa: E402
 from navepro.core.monitores import MonitorInfo  # noqa: E402
 

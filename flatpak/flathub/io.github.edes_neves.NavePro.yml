@@ -93,7 +93,7 @@ modules:
       - install -Dm755 navepro.sh /app/bin/navepro
       - install -Dm755 smplayer-host /app/bin/smplayer
       - install -Dm755 mpv-host /app/bin/mpv
-      - install -Dm644 NavePro.py AS21.xml biblia-em-txt.txt -t /app/lib/navepro/
+      - install -Dm644 NavePro.py license_manager.py AS21.xml biblia-em-txt.txt -t /app/lib/navepro/
       - cp -r navepro img icones /app/lib/navepro/
       # icones/ é o fallback do ícone dos botões quando a distro não traz
       # fonte de emoji (navepro/core/icones.py).
@@ -111,7 +111,7 @@ modules:
       - type: git
         url: https://github.com/edes-neves/NavePro.git
         # Atualize a tag ao lançar nova versão:
-        tag: v2.3.8
+        tag: v2.5.0
       - type: file
         path: io.github.edes_neves.NavePro.desktop
       - type: file

@@ -40,6 +40,7 @@ def _rodar() -> int:
         "eh_flatpak": yt._eh_flatpak,
         "baixar": yt.baixar_video_youtube,
         "baixar_deno": yt._baixar_deno,
+        "deno_instalado": yt._deno_instalado,
         "garantir_ytdlp": yt._garantir_ytdlp,
         "indice": yt._arquivo_indice_youtube,
         "preservada": yt._pasta_preservada_youtube,
@@ -58,6 +59,7 @@ def _rodar() -> int:
 
         # Nunca baixa Deno/yt-dlp de verdade durante a suíte.
         yt._baixar_deno = _sem_rede
+        yt._deno_instalado = lambda: None
         yt._garantir_ytdlp = lambda ao_progresso=None: "/fake/yt-dlp"
         yt.localizar_executavel = _fake_localizar
         yt._arquivo_indice_youtube = lambda: os.path.join(
@@ -461,6 +463,7 @@ def _rodar() -> int:
         yt._eh_flatpak = original["eh_flatpak"]
         yt.baixar_video_youtube = original["baixar"]
         yt._baixar_deno = original["baixar_deno"]
+        yt._deno_instalado = original["deno_instalado"]
         yt._garantir_ytdlp = original["garantir_ytdlp"]
         yt._arquivo_indice_youtube = original["indice"]
         yt._pasta_preservada_youtube = original["preservada"]

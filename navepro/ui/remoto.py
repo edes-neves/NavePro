@@ -1070,7 +1070,7 @@ class ControleRemotoMixin:
                 if not isinstance(estados, dict):
                     estados = {}
                     try:
-                        setattr(self, "_relogio_oculto_por_monitor", estados)
+                        self._relogio_oculto_por_monitor = estados
                     except Exception:
                         pass
                 estados[indice] = bool(alvo)

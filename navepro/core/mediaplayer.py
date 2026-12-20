@@ -690,7 +690,10 @@ class MediaPlayer:
                             except OSError:
                                 pass
                         try:
-                            proc.wait(timeout=1.0)
+                            # No Flatpak o wrapper mpv-host repassa o TERM ao
+                            # player do host via flatpak-spawn antes de sair;
+                            # 2s dá folga para esse encerramento limpo.
+                            proc.wait(timeout=2.0)
                         except subprocess.TimeoutExpired:
                             if pgid is not None:
                                 try:
