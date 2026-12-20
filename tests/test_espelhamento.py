@@ -278,74 +278,77 @@ try:
           p._ipc is None and p._player_mestre_espelho is None
           and ipc2.fechado is True)
 
-    # ── 4b) Cliente IPC unix (Linux/macOS) ──────────────────────────
-    caminho_sock = os.path.join(pasta, "cliente.sock")
-    servidor = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    servidor.bind(caminho_sock)
-    servidor.listen(1)
-    servidor.settimeout(3.0)
-    recebidos = []
+    if os.name == "nt":
+        print("--  Cliente IPC unix: pulado no Windows")
+    else:
+        # ── 4b) Cliente IPC unix (Linux/macOS) ──────────────────────────
+        caminho_sock = os.path.join(pasta, "cliente.sock")
+        servidor = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        servidor.bind(caminho_sock)
+        servidor.listen(1)
+        servidor.settimeout(3.0)
+        recebidos = []
 
-    def _servidor_ipc():
-        try:
-            conexao, _ = servidor.accept()
-        except OSError:
-            return
-        with conexao:
-            conexao.settimeout(2.0)
-            acumulado = b""
-            while len(recebidos) < 3:
-                try:
-                    dados = conexao.recv(4096)
-                except OSError:
-                    return
-                if not dados:
-                    return
-                acumulado += dados
-                while b"\n" in acumulado:
-                    linha, acumulado = acumulado.split(b"\n", 1)
+        def _servidor_ipc():
+            try:
+                conexao, _ = servidor.accept()
+            except OSError:
+                return
+            with conexao:
+                conexao.settimeout(2.0)
+                acumulado = b""
+                while len(recebidos) < 3:
                     try:
-                        pedido = json.loads(linha)
-                    except ValueError:
-                        continue
-                    recebidos.append(pedido)
-                    rid = pedido.get("request_id")
-                    cmd = pedido.get("command") or []
-                    resposta = {"request_id": rid, "error": "success"}
-                    if cmd[:2] == ["get_property", "time-pos"]:
-                        resposta["data"] = 12.5
-                    conexao.sendall(b'{"event":"property-change"}\n'
-                                    + (json.dumps(resposta) + "\n").encode())
+                        dados = conexao.recv(4096)
+                    except OSError:
+                        return
+                    if not dados:
+                        return
+                    acumulado += dados
+                    while b"\n" in acumulado:
+                        linha, acumulado = acumulado.split(b"\n", 1)
+                        try:
+                            pedido = json.loads(linha)
+                        except ValueError:
+                            continue
+                        recebidos.append(pedido)
+                        rid = pedido.get("request_id")
+                        cmd = pedido.get("command") or []
+                        resposta = {"request_id": rid, "error": "success"}
+                        if cmd[:2] == ["get_property", "time-pos"]:
+                            resposta["data"] = 12.5
+                        conexao.sendall(b'{"event":"property-change"}\n'
+                                        + (json.dumps(resposta) + "\n").encode())
 
-    thread_srv = threading.Thread(target=_servidor_ipc, daemon=True)
-    thread_srv.start()
-    cli = player_mod.ClienteMpvIpcUnix(caminho_sock, timeout_conexao=2.0)
-    try:
-        conectou = cli.conectar()
-        pos = cli.propriedade("time-pos", timeout=1.0) if conectou else None
-        pausou = cli.definir_pausa(True, timeout=1.0) if conectou else False
-        cli.encerrar(timeout=1.0)
-        check("cliente unix conecta, ignora eventos e lê propriedade",
-              conectou is True and pos == 12.5 and pausou is True
-              and cli.vivo() is True, (recebidos, pos, pausou))
-        cli.fechar()
-        check("cliente unix envia comandos em JSON e fecha",
-              cli.vivo() is False
-              and any(r.get("command") == ["set_property", "pause", True]
-                      for r in recebidos)
-              and any(r.get("command") == ["quit"] for r in recebidos))
-    finally:
-        cli.fechar()
-        servidor.close()
-        thread_srv.join(timeout=1.0)
+        thread_srv = threading.Thread(target=_servidor_ipc, daemon=True)
+        thread_srv.start()
+        cli = player_mod.ClienteMpvIpcUnix(caminho_sock, timeout_conexao=2.0)
         try:
-            os.remove(caminho_sock)
-        except OSError:
-            pass
-        try:
-            os.rmdir(pasta)
-        except OSError:
-            pass
+            conectou = cli.conectar()
+            pos = cli.propriedade("time-pos", timeout=1.0) if conectou else None
+            pausou = cli.definir_pausa(True, timeout=1.0) if conectou else False
+            cli.encerrar(timeout=1.0)
+            check("cliente unix conecta, ignora eventos e lê propriedade",
+                  conectou is True and pos == 12.5 and pausou is True
+                  and cli.vivo() is True, (recebidos, pos, pausou))
+            cli.fechar()
+            check("cliente unix envia comandos em JSON e fecha",
+                  cli.vivo() is False
+                  and any(r.get("command") == ["set_property", "pause", True]
+                          for r in recebidos)
+                  and any(r.get("command") == ["quit"] for r in recebidos))
+        finally:
+            cli.fechar()
+            servidor.close()
+            thread_srv.join(timeout=1.0)
+            try:
+                os.remove(caminho_sock)
+            except OSError:
+                pass
+            try:
+                os.rmdir(pasta)
+            except OSError:
+                pass
 
     # ── 5) Grupo: espelho de apresentação nos extras ───────────────
     class _RootFake:
@@ -606,6 +609,7 @@ try:
     orig_grab = telao_mod.ImageGrab
     orig_display = os.environ.get("DISPLAY")
     orig_wayland = telao_mod._eh_wayland
+    orig_linux = telao_mod._eh_linux
 
     class _GrabFalha:
         def __init__(self):
@@ -633,6 +637,7 @@ try:
         telao_mod.shutil.which = _which_fake
         telao_mod.subprocess.run = _run_fake
         telao_mod._eh_wayland = lambda: False
+        telao_mod._eh_linux = lambda: True
         os.environ["DISPLAY"] = ":0"
         quadro = t3._capturar_quadro_espelhado(
             (1920, 0, 3840, 1080), 1920, 1080)
@@ -655,6 +660,7 @@ try:
         telao_mod.shutil.which = orig_which
         telao_mod.subprocess.run = orig_run
         telao_mod._eh_wayland = orig_wayland
+        telao_mod._eh_linux = orig_linux
         if orig_display is None:
             os.environ.pop("DISPLAY", None)
         else:
@@ -724,11 +730,14 @@ try:
     t5._criar_foto_espelho = lambda quadro: types.SimpleNamespace(
         imagem=quadro)
     orig_xcomp = telao_mod._xcomposite_bibliotecas
+    orig_linux_xcomp = telao_mod._eh_linux
     try:
         telao_mod._xcomposite_bibliotecas = lambda: (object(), object())
+        telao_mod._eh_linux = lambda: True
         t5._bombear_espelhamento_tela()
     finally:
         telao_mod._xcomposite_bibliotecas = orig_xcomp
+        telao_mod._eh_linux = orig_linux_xcomp
     item_criado = t5.canvas.created[0] if t5.canvas.created else None
     check("bombear usa XComposite na thread Tk e redimensiona o quadro",
           t5._espelho_xcomposite_ativo is True
