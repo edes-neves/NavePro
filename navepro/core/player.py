@@ -32,7 +32,9 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
+import threading
 import time
 
 from navepro.core.ambiente import _ambiente_sem_appimage, _eh_windows
@@ -463,6 +465,116 @@ class ClienteMpvIpc:
 
     def encerrar(self, timeout: float = 3.0) -> bool:
         """Pede o fim da reprodução (`quit`). O mpv sai e o pipe fecha."""
+        ok, _ = self.comandar(["quit"], timeout=timeout)
+        return ok
+
+
+class ClienteMpvIpcUnix:
+    """Cliente JSON do IPC do mpv por unix socket (Linux/macOS).
+
+    Mesmo protocolo do `ClienteMpvIpc` (named pipe do Windows), usado quando
+    a projeção é espelhada em vários monitores e cada mpv precisa de um canal
+    próprio para pausar/continuar e sincronizar a posição.
+    """
+
+    def __init__(self, caminho: str, timeout_conexao: float = 4.0) -> None:
+        self.caminho = caminho
+        self.timeout_conexao = timeout_conexao
+        self._sock = None
+        self._buffer = b""
+        self._req_id = 0
+        self._lock = threading.Lock()
+
+    def conectar(self) -> bool:
+        limite = time.monotonic() + self.timeout_conexao
+        while time.monotonic() < limite:
+            sock = None
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(0.25)
+                sock.connect(self.caminho)
+                self._sock = sock
+                return True
+            except OSError:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                time.sleep(0.05)
+        return False
+
+    def vivo(self) -> bool:
+        return self._sock is not None
+
+    def fechar(self) -> None:
+        caso = self._sock
+        self._sock = None
+        if caso is not None:
+            try:
+                caso.close()
+            except OSError:
+                pass
+
+    def _ler_linha(self, limite: float):
+        sock = self._sock
+        if sock is None:
+            return None
+        while time.monotonic() < limite:
+            if b"\n" in self._buffer:
+                linha, self._buffer = self._buffer.split(b"\n", 1)
+                return linha.decode("utf-8", "replace")
+            restante = max(0.01, limite - time.monotonic())
+            try:
+                sock.settimeout(min(restante, 0.1))
+                dados = sock.recv(65536)
+            except TimeoutError:
+                continue
+            except OSError:
+                return None
+            if not dados:
+                return None
+            self._buffer += dados
+        return None
+
+    def comandar(self, comando: list, timeout: float = 2.0):
+        sock = self._sock
+        if sock is None:
+            return False, None
+        with self._lock:
+            self._req_id += 1
+            meu_id = self._req_id
+            carga = json.dumps({"command": list(comando),
+                                "request_id": meu_id}) + "\n"
+            try:
+                sock.sendall(carga.encode("utf-8"))
+            except OSError:
+                return False, None
+            limite = time.monotonic() + timeout
+            while True:
+                linha = self._ler_linha(limite)
+                if linha is None:
+                    return False, None
+                try:
+                    dados = json.loads(linha)
+                except ValueError:
+                    continue
+                if dados.get("request_id") != meu_id:
+                    continue
+                if dados.get("error") == "success":
+                    return True, dados.get("data")
+                return False, dados.get("data")
+
+    def propriedade(self, nome: str, timeout: float = 2.0):
+        ok, dados = self.comandar(["get_property", nome], timeout=timeout)
+        return dados if ok else None
+
+    def definir_pausa(self, pausado: bool, timeout: float = 3.0) -> bool:
+        ok, _ = self.comandar(["set_property", "pause", bool(pausado)],
+                              timeout=timeout)
+        return ok
+
+    def encerrar(self, timeout: float = 3.0) -> bool:
         ok, _ = self.comandar(["quit"], timeout=timeout)
         return ok
 

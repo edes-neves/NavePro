@@ -3,10 +3,18 @@
 Extraído de NavePro.py sem alterar o comportamento (ver AGENTS.md).
 """
 
+import base64
+import ctypes
+import ctypes.util
 import datetime
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
+import threading
 import tkinter as tk
 import tkinter.font as tkfont
 
@@ -18,11 +26,21 @@ try:
 except ImportError:
     Image = None
 try:
+    from PIL import ImageGrab
+except ImportError:
+    ImageGrab = None
+try:
     from PIL import ImageTk
 except ImportError:
     ImageTk = None
 
-from navepro.core.ambiente import _eh_windows
+from navepro.core.ambiente import (
+    _ambiente_sem_appimage,
+    _eh_flatpak,
+    _eh_linux,
+    _eh_wayland,
+    _eh_windows,
+)
 from navepro.core.fontes_pil import (
     _PCT_FONTE_CAIXA,
     _caixa_texto_config,
@@ -38,7 +56,7 @@ from navepro.core.monitores import (
     _monitor_por_indice,
     get_monitors_config,
 )
-from navepro.core.paths import _aplicar_icone_janela
+from navepro.core.paths import DATA_USER_DIR, _aplicar_icone_janela
 from navepro.core.util_tk import _normalizar_escala_tk
 
 log = get_logger("telao")
@@ -66,6 +84,206 @@ def _texto_biblia_com_caixa(texto: str, modo: str) -> str:
 def _justify_biblia(alinhamento: str) -> str:
     """Converte o alinhamento configurado para o `justify` do canvas."""
     return {"esquerda": "left", "direita": "right"}.get(alinhamento, "center")
+
+
+def _imagem_de_png_bytes(dados: bytes):
+    """Abre um PNG vindo de um comando externo de captura (sem Tk)."""
+    if not dados or Image is None:
+        return None
+    try:
+        with Image.open(io.BytesIO(dados)) as img:
+            img.load()
+            return img.convert("RGB")
+    except Exception:
+        return None
+
+
+def _comando_ferramenta_captura(nome: str) -> list[str] | None:
+    """Comando local (ou do host no Flatpak) para uma ferramenta de captura."""
+    exe = shutil.which(nome)
+    if exe:
+        return [exe]
+    if _eh_flatpak() and shutil.which("flatpak-spawn"):
+        return ["flatpak-spawn", "--host", nome]
+    return None
+
+
+def _recortar_captura_tela(img, bbox: tuple):
+    """Recorta o monitor pedido de uma captura de tela inteira."""
+    if img is None or Image is None:
+        return None
+    try:
+        left, top, right, bottom = (int(v) for v in bbox)
+        largura = max(1, right - left)
+        altura = max(1, bottom - top)
+        if img.size == (largura, altura):
+            return img
+        if (left >= 0 and top >= 0 and right <= img.width
+                and bottom <= img.height):
+            return img.crop((left, top, right, bottom))
+    except Exception:
+        pass
+    return img
+
+
+class _XImage(ctypes.Structure):
+    """Estrutura XImage do Xlib (campos usados para ler os pixels)."""
+    _fields_ = [
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("xoffset", ctypes.c_int), ("format", ctypes.c_int),
+        ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int),
+        ("bitmap_unit", ctypes.c_int), ("bitmap_bit_order", ctypes.c_int),
+        ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int),
+        ("bytes_per_line", ctypes.c_int),
+        ("bits_per_pixel", ctypes.c_int),
+        ("red_mask", ctypes.c_ulong), ("green_mask", ctypes.c_ulong),
+        ("blue_mask", ctypes.c_ulong),
+    ]
+
+
+class _XClassHint(ctypes.Structure):
+    _fields_ = [("res_name", ctypes.c_void_p),
+                ("res_class", ctypes.c_void_p)]
+
+
+def _ignorar_erro_xcomposite(_display, _evento):
+    """Não deixa um BadWindow (janela fechando) derrubar o NavePro."""
+    return 0
+
+
+_XCOMP_ERRO = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(_ignorar_erro_xcomposite)
+_XCOMP = None
+_XCOMP_TENTOU = False
+
+
+def _xcomposite_bibliotecas():
+    """Carrega X11 + Xcomposite uma vez (None se indisponível)."""
+    global _XCOMP, _XCOMP_TENTOU
+    if _XCOMP_TENTOU:
+        return _XCOMP
+    _XCOMP_TENTOU = True
+    if not _eh_linux():
+        return None
+    try:
+        x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+        comp = ctypes.CDLL(
+            ctypes.util.find_library("Xcomposite") or "libXcomposite.so.1")
+    except OSError:
+        return None
+
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XFree.argtypes = [ctypes.c_void_p]
+    x11.XFreePixmap.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    x11.XSetErrorHandler.restype = ctypes.c_void_p
+    x11.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+    x11.XQueryTree.restype = ctypes.c_int
+    x11.XQueryTree.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
+        ctypes.POINTER(ctypes.c_uint),
+    ]
+    x11.XGetGeometry.restype = ctypes.c_int
+    x11.XGetGeometry.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint),
+    ]
+    x11.XGetClassHint.restype = ctypes.c_int
+    x11.XGetClassHint.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XClassHint)]
+    x11.XGetImage.restype = ctypes.c_void_p
+    x11.XGetImage.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+        ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int,
+    ]
+    comp.XCompositeQueryExtension.restype = ctypes.c_int
+    comp.XCompositeQueryExtension.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int)]
+    comp.XCompositeRedirectWindow.restype = None
+    comp.XCompositeRedirectWindow.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int]
+    comp.XCompositeUnredirectWindow.restype = None
+    comp.XCompositeUnredirectWindow.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int]
+    comp.XCompositeNameWindowPixmap.restype = ctypes.c_ulong
+    comp.XCompositeNameWindowPixmap.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong]
+    _XCOMP = (x11, comp)
+    return _XCOMP
+
+
+def _x11_geometria(lib, display, janela: int) -> tuple[int, int] | None:
+    raiz = ctypes.c_ulong()
+    x = ctypes.c_int()
+    y = ctypes.c_int()
+    largura = ctypes.c_uint()
+    altura = ctypes.c_uint()
+    borda = ctypes.c_uint()
+    profundidade = ctypes.c_uint()
+    if not lib.XGetGeometry(
+            display, janela, ctypes.byref(raiz), ctypes.byref(x),
+            ctypes.byref(y), ctypes.byref(largura), ctypes.byref(altura),
+            ctypes.byref(borda), ctypes.byref(profundidade)):
+        return None
+    return int(largura.value), int(altura.value)
+
+
+def _x11_classe_janela(lib, display, janela: int) -> str:
+    hint = _XClassHint()
+    if not lib.XGetClassHint(display, janela, ctypes.byref(hint)):
+        return ""
+    partes = []
+    for ponteiro in (hint.res_class, hint.res_name):
+        if ponteiro:
+            partes.append(ctypes.string_at(ponteiro).decode("utf-8", "replace"))
+            lib.XFree(ponteiro)
+    return " ".join(partes)
+
+
+def _resolver_janela_x11_cliente(lib, display, janela: int,
+                                 largura: int, altura: int,
+                                 profundidade: int = 0) -> int:
+    """Desce do invólucro `mutter-x11-frames` até a janela cliente."""
+    classe = _x11_classe_janela(lib, display, janela).lower()
+    if "mutter-x11-frames" not in classe or profundidade >= 3:
+        return janela
+    raiz = ctypes.c_ulong()
+    pai = ctypes.c_ulong()
+    filhos = ctypes.POINTER(ctypes.c_ulong)()
+    total = ctypes.c_uint()
+    if not lib.XQueryTree(display, janela, ctypes.byref(raiz),
+                          ctypes.byref(pai), ctypes.byref(filhos),
+                          ctypes.byref(total)):
+        return janela
+    melhor = None
+    try:
+        for indice in range(total.value):
+            filho = int(filhos[indice])
+            geo = _x11_geometria(lib, display, filho)
+            if geo is None:
+                continue
+            if geo == (largura, altura):
+                melhor = filho
+                break
+            if melhor is None:
+                melhor = filho
+    finally:
+        if filhos:
+            lib.XFree(filhos)
+    if melhor is None:
+        return janela
+    return _resolver_janela_x11_cliente(
+        lib, display, melhor, largura, altura, profundidade + 1)
 
 
 class TelaoWindow:
@@ -97,6 +315,15 @@ class TelaoWindow:
                    or _escolher_monitor_telao(monitors))
         # Cache de geometria privada (evita acessos repetidos)
         self._monitor = monitor
+        self._monitor_indice = None
+        for _i, _m in enumerate(monitors, start=1):
+            if (_m is monitor
+                    or (_m.name == monitor.name and _m.x == monitor.x
+                        and _m.y == monitor.y
+                        and _m.width == monitor.width
+                        and _m.height == monitor.height)):
+                self._monitor_indice = _i
+                break
         geometry = f"{monitor.width}x{monitor.height}+{monitor.x}+{monitor.y}"
         log.info(f"✅ TELÃO: {geometry}")
         # Inicia em TELA CHEIA (sem bordas) cobrindo o monitor secundário.
@@ -215,6 +442,22 @@ class TelaoWindow:
         self._fundo_imagem_to_tk = None
         self._fundo_imagem_caminho = ""
         self._proj_timer = None
+        # Espelhamento de apresentação externa: o monitor extra exibe os
+        # quadros capturados do monitor principal enquanto o telão principal
+        # fica oculto para deixar o PowerPoint/Impress visível.
+        self._espelho_tela_ativo: bool = False
+        self._espelho_tela_pausado: bool = False
+        self._espelho_tela_bbox: tuple | None = None
+        self._espelho_tela_thread = None
+        self._espelho_tela_parar = None
+        self._espelho_tela_lock = threading.Lock()
+        self._espelho_tela_quadro = None
+        self._espelho_tela_quadro_seq = 0
+        self._espelho_tela_aplicado_seq = 0
+        self._espelho_tela_img_item = None
+        self._espelho_tela_photo = None
+        self._espelho_captura_backend = None
+        self._espelho_captura_falhos = set()
         self._temp_salvo = ""
         self._sub_cfg_medidor = None
         self._medidor_cfg: dict = {}
@@ -486,6 +729,16 @@ class TelaoWindow:
         # Ao voltar ao relógio a janela deixa de ser topmost: a apresentação
         # em tela cheia (Impress/PowerPoint) precisa ficar na frente dela.
         self._desativar_topmost_projecao()
+        if getattr(self, "_espelho_apresentacao_principal", False):
+            # O telão principal precisa continuar oculto enquanto a
+            # apresentação externa estiver em curso (o relógio só voltaria a
+            # cobri-la); os extras retomam o espelho da tela.
+            self.preparar_video()
+            return
+        if getattr(self, "_espelho_tela_ativo", False):
+            retomar = getattr(self, "_retomar_espelhamento_tela", None)
+            if retomar is not None and retomar():
+                return
         if getattr(self, "_relogio_oculto", False):
             # Relógio oculto pelo operador: mantém o telão limpo (só o fundo,
             # com a cor ou imagem configurada). Projeções/medidores não são
@@ -564,6 +817,21 @@ class TelaoWindow:
             return
         if self._relogio_oculto:
             self._esconder_textos_relogio()
+    def definir_relogio_oculto_no_monitor(self, indice_monitor: int,
+                                          oculto: bool) -> bool:
+        """Oculta/mostra o relógio somente neste telão, se for o monitor dado.
+
+        O índice é o mesmo 1-based de ``monitores_projecao`` no config.json.
+        Retorna True quando o telão corresponde ao monitor e foi alterado.
+        """
+        try:
+            indice = int(indice_monitor)
+        except (TypeError, ValueError):
+            return False
+        if getattr(self, "_monitor_indice", None) != indice:
+            return False
+        self.definir_relogio_oculto(oculto)
+        return True
     def definir_temperatura_oculta(self, oculto: bool) -> None:
         """Oculta ou mostra somente a temperatura no telão.
 
@@ -594,6 +862,9 @@ class TelaoWindow:
         """Prepara para exibição de vídeo (esconde o telão)."""
         if not self._raiz_viva():
             return
+        parar_espelho = getattr(self, "parar_espelhamento_tela", None)
+        if parar_espelho is not None:
+            parar_espelho()
         self._desativar_topmost_projecao()
         self.mostrando_relogio = False
         if self._current_alpha != 0.0:
@@ -622,6 +893,9 @@ class TelaoWindow:
         """
         if not self._raiz_viva():
             return
+        parar_espelho = getattr(self, "parar_espelhamento_tela", None)
+        if parar_espelho is not None:
+            parar_espelho()
         modo = getattr(self, "_modo_extra", None)
         if getattr(self, "mostrando_letra", False) and \
                 modo in ("contagem", "cronometro"):
@@ -861,6 +1135,9 @@ class TelaoWindow:
         projeções; o estado é desligado ao voltar ao relógio
         (``mostrar_relogio``) e ao preparar um vídeo.
         """
+        suspender_espelho = getattr(self, "_suspender_espelhamento_tela", None)
+        if suspender_espelho is not None:
+            suspender_espelho()
         try:
             if not getattr(self, "_topmost_projecao", False):
                 self.root.attributes('-topmost', True)
@@ -868,6 +1145,508 @@ class TelaoWindow:
             self.root.lift()
         except tk.TclError:
             pass
+
+    # ── Espelhamento da tela de um monitor principal num telão extra ──
+    def _backends_captura_tela(self) -> list[str]:
+        """Ordem das formas de capturar a tela conforme o sistema."""
+        if not _eh_linux():
+            return ["pillow"]
+        if _eh_wayland():
+            return ["grim", "gnome-screenshot", "spectacle", "pillow"]
+        return ["pillow", "ffmpeg", "gnome-screenshot", "spectacle", "grim"]
+
+    def _capturar_com_backend(self, nome: str, bbox: tuple):
+        """Captura o monitor por um backend específico (imagem PIL ou None)."""
+        if Image is None:
+            return None
+        if nome == "pillow":
+            if ImageGrab is None:
+                return None
+            try:
+                try:
+                    img = ImageGrab.grab(bbox=bbox, all_screens=True)
+                except TypeError:
+                    img = ImageGrab.grab(bbox=bbox)
+            except Exception:
+                return None
+            return _recortar_captura_tela(img, bbox)
+        if nome == "ffmpeg":
+            return self._capturar_com_ffmpeg(bbox)
+        if nome == "grim":
+            prefixo = _comando_ferramenta_captura("grim")
+            if prefixo is None:
+                return None
+            left, top, right, bottom = (int(v) for v in bbox)
+            regiao = (f"{left},{top} "
+                      f"{max(1, right - left)}x{max(1, bottom - top)}")
+            try:
+                res = subprocess.run(
+                    [*prefixo, "-g", regiao, "-"],
+                    capture_output=True, timeout=2.0,
+                    env=_ambiente_sem_appimage())
+            except Exception:
+                return None
+            if res.returncode != 0:
+                return None
+            return _imagem_de_png_bytes(res.stdout)
+        if nome in ("gnome-screenshot", "spectacle"):
+            prefixo = _comando_ferramenta_captura(nome)
+            if prefixo is None:
+                return None
+            pasta = DATA_USER_DIR if _eh_flatpak() else None
+            try:
+                fd, caminho = tempfile.mkstemp(
+                    prefix="navepro-captura-", suffix=".png", dir=pasta)
+                os.close(fd)
+            except OSError:
+                return None
+            try:
+                if nome == "gnome-screenshot":
+                    args = [*prefixo, "-f", caminho]
+                else:
+                    args = [*prefixo, "-b", "-n", "-f", "-o", caminho]
+                try:
+                    res = subprocess.run(
+                        args, capture_output=True, timeout=2.5,
+                        env=_ambiente_sem_appimage())
+                except Exception:
+                    return None
+                if res.returncode != 0 or not os.path.exists(caminho):
+                    return None
+                try:
+                    with Image.open(caminho) as img:
+                        img.load()
+                        return _recortar_captura_tela(
+                            img.convert("RGB"), bbox)
+                except Exception:
+                    return None
+            finally:
+                try:
+                    os.remove(caminho)
+                except OSError:
+                    pass
+        return None
+
+    def _capturar_com_ffmpeg(self, bbox: tuple):
+        """Captura via x11grab (Linux/X11 e XWayland) com ffmpeg."""
+        prefixo = _comando_ferramenta_captura("ffmpeg")
+        if prefixo is None:
+            return None
+        display = os.environ.get("DISPLAY", "")
+        if not display:
+            return None
+        try:
+            left, top, right, bottom = (int(v) for v in bbox)
+        except (TypeError, ValueError):
+            return None
+        largura = max(1, right - left)
+        altura = max(1, bottom - top)
+        args = [*prefixo, "-loglevel", "error", "-nostdin",
+                "-f", "x11grab"]
+        if left >= 0 and top >= 0:
+            args += ["-video_size", f"{largura}x{altura}",
+                     "-i", f"{display}+{left},{top}"]
+        else:
+            args += ["-i", display]
+        args += ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]
+        try:
+            res = subprocess.run(
+                args, capture_output=True, timeout=3.0,
+                env=_ambiente_sem_appimage())
+        except Exception:
+            return None
+        if res.returncode != 0:
+            return None
+        img = _imagem_de_png_bytes(res.stdout)
+        return _recortar_captura_tela(img, bbox)
+
+    def _capturar_com_xcomposite(self, bbox: tuple):
+        """Captura a janela X11/XWayland da apresentação via XComposite.
+
+        No GNOME/Wayland o XWayland não desenha as janelas na raiz X11: o
+        `x11grab`/`ImageGrab` do root pega só preto e o cursor. O XComposite
+        entrega o pixmap redirecionado da janela cliente do slide show, que
+        é justamente o conteúdo exibido no monitor da apresentação.
+        """
+        if Image is None or not _eh_linux():
+            return None
+        libs = _xcomposite_bibliotecas()
+        if libs is None:
+            return None
+        alvo = getattr(self, "_espelho_alvo_apresentacao", None)
+        if not isinstance(alvo, dict):
+            return None
+        try:
+            janela = int(alvo.get("janela") or 0)
+        except (TypeError, ValueError):
+            return None
+        if janela <= 0:
+            return None
+        x11, comp = libs
+        display = x11.XOpenDisplay(None)
+        if not display:
+            return None
+        anterior = x11.XSetErrorHandler(
+            ctypes.cast(_XCOMP_ERRO, ctypes.c_void_p))
+        redirecionada = False
+        try:
+            ev = ctypes.c_int()
+            er = ctypes.c_int()
+            if not comp.XCompositeQueryExtension(
+                    display, ctypes.byref(ev), ctypes.byref(er)):
+                return None
+            geo = _x11_geometria(x11, display, janela)
+            if geo is None:
+                return None
+            janela = _resolver_janela_x11_cliente(
+                x11, display, janela, geo[0], geo[1])
+            geo = _x11_geometria(x11, display, janela)
+            if geo is None:
+                return None
+            largura, altura = geo
+            if largura < 1 or altura < 1:
+                return None
+            comp.XCompositeRedirectWindow(display, janela, 0)
+            redirecionada = True
+            x11.XSync(display, False)
+            pixmap = comp.XCompositeNameWindowPixmap(display, janela)
+            if not pixmap:
+                return None
+            try:
+                imgp = x11.XGetImage(
+                    display, pixmap, 0, 0, largura, altura, 0xFFFFFFFF, 2)
+                if not imgp:
+                    return None
+                try:
+                    ximg = ctypes.cast(imgp, ctypes.POINTER(_XImage)).contents
+                    if ximg.width < 1 or ximg.height < 1:
+                        return None
+                    if ximg.bits_per_pixel == 32:
+                        modo = "BGRX" if ximg.byte_order == 0 else "XRGB"
+                    elif ximg.bits_per_pixel == 24:
+                        modo = "BGR" if ximg.byte_order == 0 else "RGB"
+                    else:
+                        return None
+                    passo = int(ximg.bytes_per_line)
+                    largura_bytes = int(ximg.width) * (
+                        int(ximg.bits_per_pixel) // 8)
+                    dados = ctypes.string_at(
+                        ximg.data, passo * int(ximg.height))
+                    if passo != largura_bytes:
+                        dados = b"".join(
+                            dados[i * passo:i * passo + largura_bytes]
+                            for i in range(int(ximg.height)))
+                    return Image.frombytes(
+                        "RGB", (int(ximg.width), int(ximg.height)),
+                        dados, "raw", modo, 0, 1)
+                finally:
+                    x11.XFree(imgp)
+            finally:
+                x11.XFreePixmap(display, pixmap)
+                x11.XSync(display, False)
+        except Exception:
+            return None
+        finally:
+            if redirecionada:
+                try:
+                    comp.XCompositeUnredirectWindow(display, janela, 0)
+                    x11.XSync(display, False)
+                except Exception:
+                    pass
+            try:
+                x11.XSync(display, False)
+            finally:
+                x11.XSetErrorHandler(anterior)
+                x11.XCloseDisplay(display)
+
+    def _capturar_bruto_tela(self, bbox: tuple):
+        """Tenta os backends em ordem; lembra o que falhou nesta sessão."""
+        backend = getattr(self, "_espelho_captura_backend", None)
+        falhos = getattr(self, "_espelho_captura_falhos", None)
+        if falhos is None:
+            falhos = set()
+            self._espelho_captura_falhos = falhos
+        if backend is not None:
+            try:
+                img = self._capturar_com_backend(backend, bbox)
+            except Exception:
+                img = None
+            if img is not None:
+                return img
+            self._espelho_captura_backend = None
+            falhos.add(backend)
+        for nome in self._backends_captura_tela():
+            if nome in falhos:
+                continue
+            try:
+                img = self._capturar_com_backend(nome, bbox)
+            except Exception:
+                img = None
+            if img is not None:
+                self._espelho_captura_backend = nome
+                return img
+            falhos.add(nome)
+        return None
+
+    def _preparar_quadro_espelhado(self, img, largura: int, altura: int):
+        """Redimensiona/converte a captura para o tamanho do telão extra."""
+        if img is None or Image is None:
+            return None
+        try:
+            alvo = (max(1, int(largura)), max(1, int(altura)))
+            if getattr(img, "size", None) != alvo:
+                resample = getattr(getattr(Image, "Resampling", Image),
+                                   "LANCZOS", None)
+                try:
+                    img = img.resize(alvo, resample) if resample is not None \
+                        else img.resize(alvo)
+                except Exception:
+                    pass
+            return img.convert("RGB")
+        except Exception:
+            return None
+
+    def _capturar_quadro_espelhado(self, bbox: tuple, largura: int,
+                                   altura: int):
+        """Captura e redimensiona um quadro do monitor principal (sem Tk)."""
+        if Image is None:
+            return None
+        img = self._capturar_bruto_tela(bbox)
+        if img is None:
+            return None
+        return self._preparar_quadro_espelhado(img, largura, altura)
+
+    def _loop_espelhamento_tela(self, bbox: tuple, largura: int,
+                                altura: int, parar) -> None:
+        """Thread de captura contínua; só publica quadros quando ativo."""
+        while not parar.is_set():
+            if (getattr(self, "_espelho_tela_ativo", False)
+                    and not getattr(self, "_espelho_tela_pausado", False)
+                    and not getattr(self, "_espelho_xcomposite_ativo", False)):
+                quadro = self._capturar_quadro_espelhado(
+                    bbox, largura, altura)
+                if quadro is not None:
+                    with self._espelho_tela_lock:
+                        self._espelho_tela_quadro = quadro
+                        self._espelho_tela_quadro_seq += 1
+            parar.wait(0.10)
+
+    def _apagar_item_espelho_tela(self) -> None:
+        item = getattr(self, "_espelho_tela_img_item", None)
+        if item is not None:
+            try:
+                self.canvas.delete(item)
+            except Exception:
+                pass
+        self._espelho_tela_img_item = None
+        self._espelho_tela_photo = None
+
+    def _suspender_espelhamento_tela(self) -> None:
+        """Suspende o espelho enquanto uma projeção temporária ocupa o telão."""
+        if not getattr(self, "_espelho_tela_ativo", False):
+            return
+        self._espelho_tela_pausado = True
+        self._apagar_item_espelho_tela()
+        with self._espelho_tela_lock:
+            self._espelho_tela_quadro = None
+            self._espelho_tela_aplicado_seq = 0
+
+    def _retomar_espelhamento_tela(self) -> bool:
+        """Retoma a exibição do espelho se ele estava suspenso por projeção."""
+        if not getattr(self, "_espelho_tela_ativo", False):
+            return False
+        self._espelho_tela_pausado = False
+        with self._espelho_tela_lock:
+            self._espelho_tela_quadro = None
+            self._espelho_tela_quadro_seq += 1
+            self._espelho_tela_aplicado_seq = 0
+        self.mostrando_relogio = False
+        self.mostrando_letra = False
+        try:
+            self.canvas.configure(bg='black')
+        except Exception:
+            pass
+        if not getattr(self, "_is_visible", False):
+            try:
+                self.root.deiconify()
+            except tk.TclError:
+                pass
+            self._is_visible = True
+        try:
+            self.root.attributes('-alpha', 1.0)
+            self._current_alpha = 1.0
+            self.root.attributes('-topmost', True)
+            self._topmost_projecao = True
+            self.root.lift()
+        except tk.TclError:
+            pass
+        for item in (getattr(self, "overlay_text", None),
+                     getattr(self, "temp_text", None),
+                     getattr(self, "ref_text", None)):
+            if item is None:
+                continue
+            try:
+                self.canvas.itemconfig(item, text="", state="hidden")
+            except tk.TclError:
+                pass
+        return True
+
+    def _criar_foto_espelho(self, quadro):
+        """Converte o quadro PIL em PhotoImage; usa Tk nativo sem ImageTk."""
+        if ImageTk is not None:
+            try:
+                return ImageTk.PhotoImage(quadro, master=self.root)
+            except Exception:
+                pass
+        try:
+            buffer = io.BytesIO()
+            quadro.save(buffer, format="PNG")
+            dados = base64.b64encode(buffer.getvalue()).decode("ascii")
+            return tk.PhotoImage(master=self.root, data=dados)
+        except Exception:
+            return None
+
+    def _bombear_espelhamento_tela(self) -> None:
+        """Aplica no Tk o quadro mais novo capturado (chamado na thread Tk)."""
+        if not getattr(self, "_espelho_tela_ativo", False):
+            return
+        if getattr(self, "_espelho_tela_pausado", False):
+            return
+        quadro = None
+        seq = None
+        alvo = getattr(self, "_espelho_alvo_apresentacao", None)
+        if (_eh_linux() and isinstance(alvo, dict) and alvo.get("janela")
+                and _xcomposite_bibliotecas() is not None):
+            bbox = getattr(self, "_espelho_tela_bbox", None)
+            if bbox is not None:
+                try:
+                    img = self._capturar_com_xcomposite(bbox)
+                except Exception:
+                    img = None
+                if img is not None:
+                    quadro = self._preparar_quadro_espelhado(
+                        img, int(bbox[2]) - int(bbox[0]),
+                        int(bbox[3]) - int(bbox[1]))
+            self._espelho_xcomposite_ativo = quadro is not None
+        else:
+            self._espelho_xcomposite_ativo = False
+        if quadro is None:
+            with self._espelho_tela_lock:
+                seq = self._espelho_tela_quadro_seq
+                quadro = self._espelho_tela_quadro
+            if (quadro is None
+                    or seq == getattr(self, "_espelho_tela_aplicado_seq", 0)):
+                return
+        try:
+            foto = self._criar_foto_espelho(quadro)
+            if foto is None:
+                return
+            if getattr(self, "_espelho_tela_img_item", None) is None:
+                self._espelho_tela_img_item = self.canvas.create_image(
+                    0, 0, image=foto, anchor="nw",
+                    tags=("espelho_tela",))
+            else:
+                self.canvas.itemconfig(
+                    self._espelho_tela_img_item, image=foto)
+            self.canvas.tag_raise(self._espelho_tela_img_item)
+            self._espelho_tela_photo = foto
+            if seq is not None:
+                self._espelho_tela_aplicado_seq = seq
+            self.mostrando_relogio = False
+        except Exception:
+            pass
+
+    def iniciar_espelhamento_tela(self, bbox: tuple | None = None) -> bool:
+        """Exibe neste telão a captura contínua do monitor em `bbox`."""
+        if not self._raiz_viva():
+            return False
+        if Image is None:
+            log.warning("⚠️ Espelhamento de apresentação indisponível: "
+                        "Pillow não instalado.")
+            return False
+        if bbox is None:
+            monitor = getattr(self, "_monitor", None)
+            if monitor is None:
+                return False
+            bbox = (monitor.x, monitor.y,
+                    monitor.x + monitor.width, monitor.y + monitor.height)
+        bbox = tuple(int(v) for v in bbox)
+        largura = max(1, bbox[2] - bbox[0])
+        altura = max(1, bbox[3] - bbox[1])
+        self.parar_espelhamento_tela()
+        self._espelho_tela_bbox = bbox
+        self._espelho_tela_ativo = True
+        self._espelho_tela_pausado = False
+        self._espelho_tela_quadro = None
+        self._espelho_tela_quadro_seq = 0
+        self._espelho_tela_aplicado_seq = 0
+        self._espelho_tela_img_item = None
+        self._espelho_tela_photo = None
+        self._espelho_captura_backend = None
+        self._espelho_captura_falhos = set()
+        self._espelho_xcomposite_ativo = False
+        self.mostrando_relogio = False
+        self.mostrando_letra = False
+        try:
+            self.canvas.configure(bg='black')
+        except Exception:
+            pass
+        if not getattr(self, "_is_visible", False):
+            try:
+                self.root.deiconify()
+            except tk.TclError:
+                pass
+            self._is_visible = True
+        try:
+            self.root.attributes('-alpha', 1.0)
+            self._current_alpha = 1.0
+            self.root.attributes('-topmost', True)
+            self._topmost_projecao = True
+            self.root.lift()
+        except tk.TclError:
+            pass
+        for item in (getattr(self, "overlay_text", None),
+                     getattr(self, "temp_text", None),
+                     getattr(self, "ref_text", None)):
+            if item is None:
+                continue
+            try:
+                self.canvas.itemconfig(item, text="", state="hidden")
+            except tk.TclError:
+                pass
+        parar = threading.Event()
+        self._espelho_tela_parar = parar
+        thread = threading.Thread(
+            target=self._loop_espelhamento_tela,
+            args=(bbox, largura, altura, parar),
+            daemon=True, name="navepro-espelho-apresentacao")
+        self._espelho_tela_thread = thread
+        thread.start()
+        return True
+
+    def parar_espelhamento_tela(self) -> None:
+        """Encerra a captura e remove o quadro espelhado deste telão."""
+        ativo = getattr(self, "_espelho_tela_ativo", False)
+        self._espelho_tela_ativo = False
+        self._espelho_tela_pausado = False
+        self._espelho_xcomposite_ativo = False
+        self._espelho_alvo_apresentacao = None
+        parar = getattr(self, "_espelho_tela_parar", None)
+        if parar is not None:
+            try:
+                parar.set()
+            except Exception:
+                pass
+        self._espelho_tela_parar = None
+        self._espelho_tela_thread = None
+        self._apagar_item_espelho_tela()
+        with self._espelho_tela_lock:
+            self._espelho_tela_quadro = None
+            self._espelho_tela_quadro_seq = 0
+            self._espelho_tela_aplicado_seq = 0
+        if ativo:
+            self._desativar_topmost_projecao()
+
     def projetar_texto(self, texto: str, titulo: str = "") -> None:
         """Projeta texto (letra/versículo) no telão com a fonte configurada.
         Esconde relógio e temperatura, exibe o texto formatado no centro e
@@ -1794,16 +2573,17 @@ class TelaoWindow:
         projeção em slides; caso contrário, deixa a tecla seguir seu fluxo
         normal (Esc, F11, Ctrl+Q etc. continuam intactos).
         """
-        if not getattr(self, "_em_slides", False):
+        alvo = self._destino_navegacao_slides()
+        if not getattr(alvo, "_em_slides", False):
             return None
         keysym = str(getattr(event, 'keysym', '') or '').lower()
         if keysym in ('right', 'down', 'next', 'page_next', 'page_down',
                       'space', 'f5'):
-            self.slide_proximo()
+            alvo.slide_proximo()
             return "break"
         if keysym in ('left', 'up', 'prior', 'page_prior', 'page_up',
                       'backspace'):
-            self.slide_anterior()
+            alvo.slide_anterior()
             return "break"
         return None
     def _garantir_foco_teclado(self) -> None:
@@ -1830,12 +2610,27 @@ class TelaoWindow:
             self.root.focus_force()
         except tk.TclError:
             pass
+    def _destino_navegacao_slides(self):
+        """Telão/grupo que deve receber a navegação por teclado.
+
+        Com espelhamento (TelaoGrupo), uma tecla recebida por qualquer telão
+        precisa avançar/voltar em TODOS, não só na janela que tem o foco.
+        """
+        grupo = getattr(self, "_telao_grupo", None)
+        if grupo is not None:
+            try:
+                if grupo._raiz_viva():
+                    return grupo
+            except Exception:
+                pass
+        return self
     def _ao_pressionar_esc(self, event: object = None) -> str | None:
         """Esc durante projeção encerra a projeção e volta o relógio ao telão.
         Fora de uma projeção, mantém o comportamento de fechar a janela.
         """
-        if getattr(self, "mostrando_letra", False):
-            self.parar_projecao()
+        alvo = self._destino_navegacao_slides()
+        if getattr(alvo, "mostrando_letra", False):
+            alvo.parar_projecao()
             return "break"
         self.fechar()
         return None
@@ -1974,6 +2769,10 @@ class TelaoWindow:
     def update(self) -> None:
         """Atualiza a janela com processamento mínimo."""
         if self.rodando:
+            if getattr(self, "_espelho_tela_ativo", False):
+                bombear = getattr(self, "_bombear_espelhamento_tela", None)
+                if bombear is not None:
+                    bombear()
             try:
                 # update_idletasks é mais leve que update() - processa apenas
                 # eventos pendentes de redesenho, não a fila de eventos completa

@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -27,11 +28,14 @@ from navepro.core.log import get_logger
 from navepro.core.monitores import (
     MonitorInfo,
     _escolher_monitor_telao,
+    _monitor_por_indice,
     get_monitors_config,
 )
+from navepro.core.paths import DATA_USER_DIR
 from navepro.core.player import (
     MPRIS_DESTS,
     ClienteMpvIpc,
+    ClienteMpvIpcUnix,
     _arquivo_para_cmd_start,
     destino_mpris,
     encerrar_arvore,
@@ -61,6 +65,32 @@ _FADE_AUDIO_PASSOS = 30
 _FADE_ENTRADA_ESPERA_MS = 120
 _FADE_ENTRADA_TENTATIVAS = 10
 _FADE_VOLUME_PADRAO = 0.9
+
+# ── Espelhamento de vídeo em vários monitores ──────────────────────
+# Com 2+ monitores de projeção, cada um recebe uma instância do mpv. A do
+# primeiro monitor é a mestre (som e fonte da verdade do tempo); as demais
+# ficam mudas e são sincronizadas periodicamente pelo IPC.
+_ESPELHO_SYNC_INTERVALO = 0.35
+_ESPELHO_DESVIO_SEEK = 0.35
+_ESPELHO_DESVIO_FINO = 0.12
+_ESPELHO_VEL_LENTA = 0.92
+_ESPELHO_VEL_RAPIDA = 1.08
+_ESPELHO_IPC_TIMEOUT = 0.35
+
+
+def _caminho_ipc_mpv_espelhado(indice: int) -> str:
+    """Caminho do canal IPC de uma instância do mpv espelhada."""
+    if _eh_windows():
+        return nome_pipe_mpv(indice)
+    if _eh_flatpak():
+        pasta = DATA_USER_DIR
+        try:
+            os.makedirs(pasta, exist_ok=True)
+        except OSError:
+            pass
+    else:
+        pasta = tempfile.gettempdir()
+    return os.path.join(pasta, f"navepro-mpv-{os.getpid()}-{indice}.sock")
 
 
 def _eh_url(arquivo: str) -> bool:
@@ -222,6 +252,15 @@ class MediaPlayer:
         # nesse caso o cmd.exe morre na hora e não sobra handle para o player,
         # então o fim não pode ser detectado pelo poll() do processo.
         self._lancamento_desanexado: bool = False
+        # ── Espelhamento de vídeo (2+ monitores) ───────────────────
+        # `_players_extras` guarda os mpv mudos dos monitores adicionais;
+        # `_player_mestre_espelho` identifica o mpv do primeiro monitor (com
+        # áudio), que também fala por IPC próprio para sincronizar os demais.
+        self._players_extras: list[dict] = []
+        self._player_mestre_espelho: dict | None = None
+        self._espelho_round: int = 0
+        self._extras_ultima_sync: float = 0.0
+        self._ja_avisou_sem_mpv_espelho: bool = False
 
         # Dependency Injection: 'TelaoWindow'  # noqa: F821
         # para testes ou uso compartilhado. Fallback: cria internamente.
@@ -347,6 +386,19 @@ class MediaPlayer:
                     self._player_pid = None
 
         if processo_terminou:
+            if getattr(self, "_players_extras", None):
+                encerrar_extras = getattr(self, "_encerrar_players_extras", None)
+                if encerrar_extras is not None:
+                    try:
+                        encerrar_extras()
+                    except Exception:
+                        pass
+            fechar_ipc = getattr(self, "_fechar_ipc", None)
+            if fechar_ipc is not None:
+                try:
+                    fechar_ipc()
+                except Exception:
+                    pass
             self.telao = self._garantir_telao()
             t2 = self.telao
             if t2 is not None:
@@ -359,6 +411,14 @@ class MediaPlayer:
             if self.on_state_change and not self._killed_intentionally:
                 self.on_state_change("ended")
             self._killed_intentionally = False  # Reset para próxima execução
+
+        if getattr(self, "_players_extras", None) and self.is_playing:
+            sincronizar = getattr(self, "_sincronizar_espelhamento", None)
+            if sincronizar is not None:
+                try:
+                    sincronizar()
+                except Exception:
+                    pass
 
         t = self._garantir_telao()
         if t is not None and t.rodando:
@@ -432,6 +492,408 @@ class MediaPlayer:
             pass
         return 0
 
+    # ── Espelhamento de vídeo em vários monitores ────────────────────
+    def _indices_projecao_espelho(self) -> list[int]:
+        indices: list[int] = []
+        for bruto in list(getattr(self, "projection_monitors", None) or []):
+            try:
+                indice = int(bruto)
+            except (TypeError, ValueError):
+                continue
+            if indice > 0 and indice not in indices:
+                indices.append(indice)
+        return indices
+
+    def _config_monitores_espelho(self) -> list[tuple[int, object, int]]:
+        """Monitores (config 1-based, MonitorInfo, índice 0-based) do espelho."""
+        indices = self._indices_projecao_espelho()
+        if len(indices) < 2:
+            return []
+        try:
+            monitors = get_monitors_config()
+        except Exception:
+            return []
+        configs: list[tuple[int, object, int]] = []
+        vistos: set[tuple[int, int, int, int]] = set()
+        for indice in indices:
+            monitor = _monitor_por_indice(monitors, indice)
+            if monitor is None:
+                continue
+            chave = (monitor.x, monitor.y, monitor.width, monitor.height)
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            indice_zero = indice - 1
+            for pos, candidato in enumerate(monitors):
+                if (candidato.x, candidato.y, candidato.width,
+                        candidato.height) == chave:
+                    indice_zero = pos
+                    break
+            configs.append((indice, monitor, indice_zero))
+        return configs
+
+    def _deve_espelhar_video(self, arquivo: str) -> bool:
+        if not (_eh_url(arquivo) or self._eh_arquivo_de_video(arquivo)):
+            return False
+        if len(self._config_monitores_espelho()) < 2:
+            return False
+        if localizar_executavel("mpv") is None:
+            if not getattr(self, "_ja_avisou_sem_mpv_espelho", False):
+                self._ja_avisou_sem_mpv_espelho = True
+                self._avisar("⚠️ Para espelhar vídeo em vários monitores é "
+                             "preciso instalar o mpv. Instale-o para ativar "
+                             "o espelhamento.")
+            return False
+        return True
+
+    def _montar_comando_mpv_espelhado(self, arquivo: str, monitor,
+                                      indice_zero: int, ipc_caminho: str,
+                                      mudo: bool) -> list[str]:
+        exe = localizar_executavel("mpv") or "mpv"
+        if _eh_windows():
+            cmd = [
+                exe, '--no-border', '--really-quiet', '--no-terminal',
+                f'--input-ipc-server={ipc_caminho}', '--keep-open=no',
+                f'--geometry={monitor.width}x{monitor.height}+{monitor.x}+{monitor.y}',
+            ]
+        else:
+            cmd = [
+                exe, '--fullscreen',
+                *_opcoes_telao_mpv(getattr(monitor, "name", ""), indice_zero),
+                '--really-quiet', '--no-terminal',
+                f'--input-ipc-server={ipc_caminho}', '--keep-open=no',
+            ]
+        if mudo:
+            cmd += ['--mute=yes', '--ao=null']
+        if _eh_url(arquivo):
+            cmd += list(_MPV_YTDL_OPCOES)
+        cmd += ['--', arquivo]
+        return cmd
+
+    def _ambiente_mpv_espelhado(self, mestre: bool,
+                                posicao: int) -> tuple[dict, str | None]:
+        env = dict(_ambiente_sem_appimage())
+        pidfile: str | None = None
+        if _eh_flatpak():
+            if mestre:
+                nome = "mpv-host.pid"
+            else:
+                nome = (f"mpv-host-espelho-{os.getpid()}-"
+                        f"{self._espelho_round}-{posicao}.pid")
+            pidfile = os.path.join(DATA_USER_DIR, nome)
+            env["NAVEPRO_MPV_PIDFILE"] = pidfile
+        return env, pidfile
+
+    def _cliente_ipc_mpv(self, caminho: str):
+        if _eh_windows():
+            return ClienteMpvIpc(caminho)
+        return ClienteMpvIpcUnix(caminho)
+
+    def _conectar_ipc_mpv_espelhado(self, entrada: dict) -> None:
+        cliente = None
+        try:
+            cliente = self._cliente_ipc_mpv(entrada["ipc_caminho"])
+            if not cliente.conectar():
+                return
+        except Exception:
+            if cliente is not None:
+                try:
+                    cliente.fechar()
+                except Exception:
+                    pass
+            return
+        if not entrada.get("ativo"):
+            try:
+                cliente.fechar()
+            except Exception:
+                pass
+            return
+        entrada["ipc"] = cliente
+        if entrada.get("mestre"):
+            if not entrada.get("ativo"):
+                entrada["ipc"] = None
+                try:
+                    cliente.fechar()
+                except Exception:
+                    pass
+                return
+            self._ipc = cliente
+            log.info("🎛️ IPC do mpv mestre do espelhamento conectado")
+        else:
+            log.info("🎛️ IPC do mpv extra (monitor %s) conectado",
+                     entrada.get("monitor_nome") or entrada.get("indice"))
+
+    def _posicionar_player_espelhado_windows(self, entrada: dict) -> None:
+        proc = entrada.get("processo")
+        monitor = entrada.get("monitor")
+        if proc is None or monitor is None or not entrada.get("ativo"):
+            return
+        arquivo = entrada.get("arquivo", "")
+        try:
+            if _eh_url(arquivo):
+                ok = posicionar_janela_player(
+                    proc.pid, monitor.x, monitor.y, monitor.width,
+                    monitor.height,
+                    tentativas=_POSICIONAR_URL_TENTATIVAS,
+                    estabilizar=_POSICIONAR_URL_ESTABILIZAR)
+            else:
+                ok = posicionar_janela_player(
+                    proc.pid, monitor.x, monitor.y,
+                    monitor.width, monitor.height)
+            if not ok and entrada.get("ativo"):
+                log.warning("⚠️ Não consegui posicionar o mpv espelhado "
+                            "(monitor %s) no telão",
+                            entrada.get("monitor_nome") or entrada.get("indice"))
+        except Exception as e:
+            log.warning("⚠️ Erro ao posicionar mpv espelhado: %s", e)
+
+    def _encerrar_entrada_espelhada(self, entrada: dict) -> None:
+        if not isinstance(entrada, dict):
+            return
+        entrada["ativo"] = False
+        ipc = entrada.get("ipc")
+        entrada["ipc"] = None
+        if ipc is not None:
+            try:
+                ipc.comandar(["quit"], timeout=0.2)
+            except Exception:
+                pass
+            try:
+                ipc.fechar()
+            except Exception:
+                pass
+        proc = entrada.get("processo")
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    if _eh_windows():
+                        encerrar_arvore(proc.pid)
+                        try:
+                            proc.wait(timeout=1.0)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                    else:
+                        try:
+                            pgid = os.getpgid(proc.pid)
+                        except ProcessLookupError:
+                            pgid = None
+                        if pgid is not None:
+                            try:
+                                os.killpg(pgid, signal.SIGCONT)
+                            except OSError:
+                                pass
+                            try:
+                                os.killpg(pgid, signal.SIGTERM)
+                            except OSError:
+                                pass
+                        try:
+                            proc.wait(timeout=1.0)
+                        except subprocess.TimeoutExpired:
+                            if pgid is not None:
+                                try:
+                                    os.killpg(pgid, signal.SIGKILL)
+                                except OSError:
+                                    pass
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+            except Exception:
+                pass
+        pidfile = entrada.get("pidfile")
+        if pidfile:
+            try:
+                os.remove(pidfile)
+            except OSError:
+                pass
+        caminho = entrada.get("ipc_caminho")
+        if caminho and not _eh_windows():
+            try:
+                os.remove(caminho)
+            except OSError:
+                pass
+        entrada["processo"] = None
+
+    def _encerrar_players_extras(self) -> None:
+        extras = getattr(self, "_players_extras", None) or []
+        self._players_extras = []
+        for entrada in extras:
+            self._encerrar_entrada_espelhada(entrada)
+
+    def _iniciar_reproducao_espelhada(self, arquivo: str, mx: int, my: int,
+                                      mw: int, mh: int) -> bool:
+        configs = self._config_monitores_espelho()
+        if len(configs) < 2:
+            return False
+        self._espelho_round += 1
+        self._players_extras = []
+        self._player_mestre_espelho = None
+        self._player_em_uso = "mpv"
+        self._lancamento_desanexado = False
+        self._extras_ultima_sync = 0.0
+        creationflags = 0
+        if _eh_windows():
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        lancados: list[dict] = []
+        try:
+            for posicao, (indice_config, monitor, indice_zero) in enumerate(configs):
+                mestre = posicao == 0
+                self._contador_pipe += 1
+                ipc_caminho = _caminho_ipc_mpv_espelhado(self._contador_pipe)
+                if not _eh_windows():
+                    try:
+                        os.remove(ipc_caminho)
+                    except OSError:
+                        pass
+                cmd = self._montar_comando_mpv_espelhado(
+                    arquivo, monitor, indice_zero, ipc_caminho,
+                    mudo=not mestre)
+                env, pidfile = self._ambiente_mpv_espelhado(mestre, posicao)
+                log.info("🎬 Executando (espelho %d/%d): %s",
+                         posicao + 1, len(configs), ' '.join(cmd))
+                proc = subprocess.Popen(
+                    cmd, start_new_session=True, env=env,
+                    creationflags=creationflags)
+                entrada = {
+                    "indice": indice_config,
+                    "monitor": monitor,
+                    "monitor_nome": getattr(monitor, "name", ""),
+                    "arquivo": arquivo,
+                    "processo": proc,
+                    "ipc": None,
+                    "ipc_caminho": ipc_caminho,
+                    "pidfile": pidfile,
+                    "ativo": True,
+                    "mestre": mestre,
+                    "pausado": False,
+                }
+                lancados.append(entrada)
+                if mestre:
+                    with self._process_lock:
+                        self._process = proc
+                        self._player_pid = proc.pid
+                    self._pipe_mpv = ipc_caminho
+                    self._player_mestre_espelho = entrada
+                else:
+                    self._players_extras.append(entrada)
+                threading.Thread(
+                    target=self._conectar_ipc_mpv_espelhado,
+                    args=(entrada,), daemon=True,
+                    name=f"navepro-ipc-espelho-{posicao}").start()
+                if _eh_windows():
+                    threading.Thread(
+                        target=self._posicionar_player_espelhado_windows,
+                        args=(entrada,), daemon=True,
+                        name=f"navepro-pos-espelho-{posicao}").start()
+        except Exception as e:
+            log.exception("❌ Erro ao iniciar player espelhado: %s", e)
+            for entrada in lancados:
+                entrada["ativo"] = False
+            self._players_extras = []
+            self._player_mestre_espelho = None
+            self._fechar_ipc()
+            with self._process_lock:
+                self._process = None
+                self._player_pid = None
+            for entrada in lancados:
+                self._encerrar_entrada_espelhada(entrada)
+            self._pipe_mpv = ""
+            return False
+        self.is_playing = True
+        self.is_paused = False
+        self._iniciar_fade_entrada()
+        return True
+
+    def _definir_pausa_espelhada(self, pausado: bool) -> bool:
+        resultado = False
+        ipc_mestre = getattr(self, "_ipc", None)
+        if ipc_mestre is not None:
+            try:
+                if ipc_mestre.vivo():
+                    resultado = bool(ipc_mestre.definir_pausa(
+                        pausado, timeout=0.8))
+            except Exception:
+                resultado = False
+        for entrada in list(getattr(self, "_players_extras", None) or []):
+            ipc = entrada.get("ipc") if isinstance(entrada, dict) else None
+            if ipc is None:
+                continue
+            try:
+                if ipc.vivo():
+                    ipc.definir_pausa(pausado, timeout=0.3)
+                    entrada["pausado"] = pausado
+            except Exception:
+                pass
+        return resultado
+
+    def _sincronizar_players_extras(self) -> None:
+        if not getattr(self, "is_playing", False):
+            return
+        extras = list(getattr(self, "_players_extras", None) or [])
+        if not extras:
+            return
+        if self.is_paused:
+            for entrada in extras:
+                ipc = entrada.get("ipc") if isinstance(entrada, dict) else None
+                if ipc is None:
+                    continue
+                try:
+                    if ipc.vivo():
+                        ipc.definir_pausa(True, timeout=0.3)
+                        entrada["pausado"] = True
+                except Exception:
+                    pass
+            return
+        pos_mestre = self.obter_tempo_decorrido()
+        for entrada in extras:
+            ipc = entrada.get("ipc") if isinstance(entrada, dict) else None
+            if ipc is None:
+                continue
+            try:
+                if not ipc.vivo():
+                    continue
+                if entrada.get("pausado"):
+                    ipc.definir_pausa(False, timeout=0.3)
+                    entrada["pausado"] = False
+                pos = ipc.propriedade("time-pos", timeout=_ESPELHO_IPC_TIMEOUT)
+                if not isinstance(pos, (int, float)):
+                    continue
+                desvio = pos_mestre - float(pos)
+                if abs(desvio) >= _ESPELHO_DESVIO_SEEK:
+                    ok, _ = ipc.comandar(
+                        ["seek", round(float(pos_mestre), 3), "absolute"],
+                        timeout=_ESPELHO_IPC_TIMEOUT)
+                    if ok:
+                        ipc.comandar(["set_property", "speed", 1.0],
+                                     timeout=_ESPELHO_IPC_TIMEOUT)
+                elif abs(desvio) >= _ESPELHO_DESVIO_FINO:
+                    velocidade = (_ESPELHO_VEL_LENTA if desvio > 0
+                                  else _ESPELHO_VEL_RAPIDA)
+                    ipc.comandar(["set_property", "speed", velocidade],
+                                 timeout=_ESPELHO_IPC_TIMEOUT)
+                else:
+                    ipc.comandar(["set_property", "speed", 1.0],
+                                 timeout=_ESPELHO_IPC_TIMEOUT)
+            except Exception:
+                pass
+
+    def _sincronizar_espelhamento(self, forcar: bool = False) -> None:
+        extras = getattr(self, "_players_extras", None)
+        if not extras or not self.is_playing:
+            return
+        agora = time.monotonic()
+        ultima = getattr(self, "_extras_ultima_sync", 0.0)
+        if not forcar and (agora - ultima) < _ESPELHO_SYNC_INTERVALO:
+            return
+        self._extras_ultima_sync = agora
+        if not self.is_paused and getattr(self, "_ipc", None) is not None:
+            if self._ipc_mpv_disponivel():
+                self._sincronizar_ipc_mpv()
+        self._sincronizar_players_extras()
+
     def _matar_processo(self) -> None:
         """Mata o processo atual e TODOS os seus filhos (grupo de processos).
         
@@ -439,6 +901,7 @@ class MediaPlayer:
         e o mplayer filho pertencem ao mesmo grupo (PGID = PID do pai).
         Matar o grupo inteiro garante que o áudio pare.
         """
+        self._encerrar_players_extras()
         self._fechar_ipc()
 
         with self._process_lock:
@@ -583,6 +1046,13 @@ class MediaPlayer:
         self._lancamento_desanexado = False
 
         try:
+            if self._deve_espelhar_video(arquivo):
+                if self._iniciar_reproducao_espelhada(arquivo, mx, my, mw, mh):
+                    return True
+                log.warning("⚠️ Não foi possível iniciar o vídeo espelhado; "
+                            "usando um único player.")
+                self._lancamento_desanexado = False
+                self._pipe_mpv = ""
             cmd = self._montar_comando_player(arquivo, mx, my, mw, mh)
 
             log.info(f"🎬 Executando: {' '.join(cmd)}")
@@ -611,6 +1081,11 @@ class MediaPlayer:
 
     def _fechar_ipc(self) -> None:
         """Fecha o cliente IPC da reprodução anterior, se houver."""
+        mestre = getattr(self, "_player_mestre_espelho", None)
+        if mestre is not None:
+            mestre["ativo"] = False
+            mestre["ipc"] = None
+            self._player_mestre_espelho = None
         if self._ipc is not None:
             try:
                 self._ipc.fechar()
@@ -981,6 +1456,8 @@ class MediaPlayer:
         if _eh_windows():
             return ("mpv", None) if self._ipc_mpv_disponivel() else None
         if _eh_linux():
+            if getattr(self, "_player_mestre_espelho", None) is not None:
+                return ("mpv", None) if self._ipc_mpv_disponivel() else None
             dest = mpris_ativo(self._candidatos_mpris())
             if not dest:
                 return None
@@ -1210,6 +1687,11 @@ class MediaPlayer:
         PRIMEIRO e só cai no MPRIS se o sinal falhar, e o MPRIS só afirma
         sucesso se o PlaybackStatus realmente mudar.
         """
+        if getattr(self, "_player_mestre_espelho", None) is not None:
+            if self._definir_pausa_espelhada(not self.is_paused):
+                return True
+            if _eh_windows():
+                return False
         if _eh_windows():
             if not self._ipc_mpv_disponivel():
                 return False
@@ -1346,6 +1828,10 @@ class MediaPlayer:
         relógio local do NavePro.
         """
         if not self.is_playing:
+            return
+
+        if getattr(self, "_players_extras", None):
+            self._sincronizar_espelhamento(forcar=True)
             return
 
         # No Linux o pause congela o player (SIGSTOP no grupo): o servidor
@@ -1534,6 +2020,7 @@ class MediaPlayer:
                 if self._ipc.encerrar():
                     log.info("🛑 Player encerrado pelo IPC")
                     self._fechar_ipc()
+                    self._encerrar_players_extras()
                     with self._process_lock:
                         proc = self._process
                         self._process = None

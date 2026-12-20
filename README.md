@@ -1,8 +1,9 @@
 # NavePro — Sistema de Projeção Profissional
 
-Aplicativo desktop (Python/Tkinter) para **projeção multimídia em dois monitores**:
-o monitor principal (1) controla tudo e o segundo monitor (2) exibe o **telão**
-(letras de hinos, Bíblia, mídias) em tela cheia para a congregação.
+Aplicativo desktop (Python/Tkinter) para **projeção multimídia em vários
+monitores**: o monitor do operador controla tudo e um ou mais monitores de
+projeção (telões) exibem o mesmo conteúdo em tela cheia — letras de hinos,
+Bíblia, mídias, vídeos e apresentações — para a congregação.
 
 Disponível para **Windows** (`NavePro.exe`) e **Linux** (AppImage ou Flatpak),
 com atualização automática.
@@ -13,7 +14,9 @@ com atualização automática.
 
 | Área | Descrição |
 |---|---|
-| **📺 Projeção** | Letras, versículos e mídias no monitor 2 (telão), com fonte, cor e tamanho configuráveis. |
+| **📺 Projeção** | Letras, versículos e mídias em um ou mais monitores de projeção (telões), com fonte, cor e tamanho configuráveis. |
+| **🖥️ Vários monitores** | Escolha de vários monitores de projeção em **Configurar Monitores**; o telão Tk é espelhado em todos e vídeos/apresentações são sincronizados entre eles. |
+| **🕐 Relógio por monitor** | Oculte o relógio e a temperatura globalmente ou individualmente em cada monitor de projeção pela aba **Relógio** de **Configura Relógio**. |
 | **📖 Hinos / Letras** | CRUD de hinos (artista, CCLI, categoria, letra completa), importação XML/TXT (OpenLyrics), busca e projeção por slides. |
 | **✝️ Bíblia** | Importação em XML (Zefania), TXT e JSON (4 formatos), seleção versão/livro/capítulo/versículo com carga automática, busca e projeção sincronizada com o telão. |
 | **📢 Anúncios** | Texto, imagem (com ou sem texto por cima), vídeo e áudio; importação TXT/PDF/mídia; editor de imagem + texto; redimensionamento ao vivo. |
@@ -179,6 +182,26 @@ sozinho (Flatpak > Windows > AppImage; sem sinal de instalação, vale o AppImag
 - **Sincronização Monitor 1 ↔ Monitor 2**: navegar (◀ ▶ ou setas) avança o
   versículo junto no telão e na janela (campo V: acompanha, destaque se move,
   tela rola). **⏹ / Esc** encerra.
+
+### Vários monitores (telões espelhados)
+
+- Em **Configurar Monitores** (ou **Ctrl+M**), marque um ou mais monitores de
+  projeção; o monitor do operador não pode ser escolhido junto com a projeção.
+- O conteúdo do telão Tk (hinos, Bíblia, anúncios, relógio, cronômetro e
+  contagem) é repetido em todos os monitores escolhidos. A navegação por teclado
+  em qualquer telão avança todos juntos.
+- Para espelhar **vídeos** (locais, YouTube e mídias da Ordem) em vários
+  monitores é necessário ter o **mpv** instalado. Cada monitor recebe um player
+  sincronizado em posição, pausa e volume; o primeiro toca o áudio e os demais
+  ficam mudos. Sem mpv, o app avisa e mantém a reprodução em um monitor.
+- **Apresentações externas** (PowerPoint/Impress/PDF) são capturadas e
+  espelhadas nos monitores extras: no Linux/Wayland/XWayland via XComposite e,
+  nos demais casos, pelos backends disponíveis (Pillow, ffmpeg ou ferramentas de
+  captura do sistema).
+- Na aba **Relógio** de **Configura Relógio**, o botão global continua
+  ocultando/mostrando o relógio em todos os telões; os botões **individuais**
+  por monitor permitem ocultar somente um telão sem afetar os demais. O estado
+  individual vale para a sessão e é reaplicado se o telão for recriado.
 
 ### Janela Anúncios
 
@@ -508,6 +531,8 @@ temporário com o schema real (`init_db`, em `navepro/core/inicializacao.py`).
 | `test_transferencia.py` | Exportação/importação `.navepro` (zip-slip, backup e migração) |
 | `test_servicos_json.py` | Ordens de Serviço em `servicos.json` (migração e backup do corrompido) |
 | `test_tema_widget.py` | Tema claro/escuro do painel (mapa de cores em runtime) |
+| `test_espelhamento.py` | Vários monitores: grupo de telões, vídeo mpv sincronizado, captura XComposite, espelhamento de apresentação e navegação por teclado |
+| `test_relogio_individual.py` | Relógio individual por monitor: botões na configuração, estado global × individual e recriação do telão |
 
 Duas suítes de verificação ligam o código à máquina e servem quando o problema só
 aparece na tela:
@@ -537,7 +562,7 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 | `servicos.json` | Ordens de Serviço (após migração) |
 | `anuncios.json` | Legado — migrado uma vez para `midia.db` e não é mais lido |
 | `uploads/` | Cópias das mídias importadas nos anúncios |
-| `config.json` | Configuração local (cidade/estado, monitor do telão, player) — ignorado do git |
+| `config.json` | Configuração local (cidade/estado, monitores de projeção em `monitores_projecao`, player) — ignorado do git |
 | `navepro.log` | Log da aplicação (rotativo, 1 MB × 3) |
 
 ## 🔧 Ajustes comuns
@@ -547,7 +572,7 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 - **Tamanho inicial da Prévia da projeção**: `_VISOR_LARGURA`, `_VISOR_ALTURA` e
   `_VISOR_MARGEM` em `navepro/ui/visor_midia.py`.
 - **Configuração local** (`~/.navepro/config.json`, ignorado do git): cidade/estado,
-  monitor do telão e player.
+  monitores de projeção (`monitores_projecao`) e player.
 - **Logs**: a aplicação registra em `~/.navepro/navepro.log` (rotativo). O nível vem
   de `NAVEPRO_LOG` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`; padrão
   `WARNING`); `NAVEPRO_LOG_FILE` troca o arquivo (defina vazio para desligar) e

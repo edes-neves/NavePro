@@ -246,7 +246,9 @@ class ExecucaoServicoMixin:
                     iniciado = True
                     # Guarda a apresentação aberta e captura a janela do
                     # slide show em segundo plano: quando a projeção de um
-                    # versículo terminar, o foco volta para ela.
+                    # versículo terminar, o foco volta para ela. O alvo é
+                    # criado antes do espelho para o XComposite já poder
+                    # capturar a janela cliente assim que ela aparecer.
                     _alvo_anterior = self._apresentacao_alvo
                     if _alvo_anterior is not None:
                         _alvo_anterior["cancelado"] = True
@@ -264,6 +266,16 @@ class ExecucaoServicoMixin:
                     self._apresentacao_alvo = _alvo_apres
                     _agendar_captura_janela_apresentacao(
                         self.root, _alvo_apres)
+                    _iniciar_espelho = getattr(
+                        self.player.telao,
+                        "iniciar_espelhamento_apresentacao", None)
+                    if callable(_iniciar_espelho):
+                        try:
+                            _iniciar_espelho(_alvo_apres)
+                        except Exception as e:
+                            log.warning(
+                                f"⚠️ Falha ao iniciar espelhamento da "
+                                f"apresentação: {e}")
                     if _monitorar_apresentacao(_cmd_apres):
                         # Monitora o fim da apresentação e restaura o telão
                         def _monitor_apres():

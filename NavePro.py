@@ -480,6 +480,15 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         # Relógio/temperatura ocultos no telão pelo operador (só na sessão).
         self._relogio_oculto_telao = False
         self._temperatura_oculta_telao = False
+        # Estado individual do relógio por monitor de projeção (1-based).
+        # A opção global acima continua valendo para todos; este mapa permite
+        # ocultar/mostrar cada monitor separadamente.
+        self._relogio_oculto_por_monitor: dict[int, bool] = {}
+        for _idx_mon in getattr(self, "monitores_projecao", []) or []:
+            try:
+                self._relogio_oculto_por_monitor[int(_idx_mon)] = False
+            except (TypeError, ValueError):
+                pass
 
         # Quando o telão for fechado (Esc/Ctrl+Q) e recriado pelo player,
         # reaplica a aparência configurada e volta a mostrar a hora inicial.
@@ -490,6 +499,7 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                 novo_telao.configurar_relogio(
                     self.config_data.get("relogio", {}))
                 novo_telao.definir_relogio_oculto(self._relogio_oculto_telao)
+                self._aplicar_relogio_oculto_por_monitor(novo_telao)
                 novo_telao.definir_temperatura_oculta(
                     self._temperatura_oculta_telao)
                 novo_telao.definir_marca_dagua_demo(
@@ -1095,15 +1105,15 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         """Janela "Configurar Monitores" (operador e projeção).
 
         Deixa o operador escolher em qual monitor a janela do operador abre e
-        em qual monitor a projeção (telão Tk + player de vídeo) abre. As
+        em quais monitores a projeção (telão Tk + player de vídeo) abre. As
         escolhas são persistidas no config.json e passam a valer na PRÓXIMA
         vez que o NavePro iniciar — as janelas já abertas não são movidas, para
         não desestabilizar a projeção em andamento.
 
-        A projeção é salva como LISTA ("monitores_projecao"), já preparando o
-        caminho para projetar em vários monitores ao mesmo tempo no futuro
-        (hoje usa só o primeiro item). Também acessível por Ctrl+M e pela aba
-        "🖥️ Monitores" da janela de configuração do relógio.
+        A projeção é salva como LISTA ("monitores_projecao"); todos os itens
+        marcados (checkboxes) recebem o espelhamento do telão. Também acessível
+        por Ctrl+M e pela aba "🖥️ Monitores" da janela de configuração do
+        relógio.
         """
         janela = parent or self.root
         win = tk.Toplevel(janela)
@@ -2527,6 +2537,81 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
             pass
         self.root.after(1000, self.atualizar_relogio)
 
+    def _indices_relogio_projecao(self, telao=None) -> list[int]:
+        """Índices (1-based) dos monitores que têm telão de projeção ativo."""
+        if telao is None:
+            telao = getattr(getattr(self, "player", None), "telao", None)
+        indices: list[int] = []
+        if telao is not None:
+            teloes = getattr(telao, "_teloes", None)
+            if teloes is None:
+                teloes = [telao]
+            monitors = None
+            for item in teloes:
+                idx = getattr(item, "_monitor_indice", None)
+                if idx is None:
+                    m = getattr(item, "_monitor", None)
+                    if m is not None:
+                        if monitors is None:
+                            monitors = get_monitors_config()
+                        for i, mon in enumerate(monitors, start=1):
+                            if (mon is m
+                                    or (mon.name == m.name and mon.x == m.x
+                                        and mon.y == m.y
+                                        and mon.width == m.width
+                                        and mon.height == m.height)):
+                                idx = i
+                                break
+                try:
+                    idx_int = int(idx)
+                except (TypeError, ValueError):
+                    continue
+                if idx_int not in indices:
+                    indices.append(idx_int)
+        if not indices:
+            for idx in getattr(self, "monitores_projecao", []) or []:
+                try:
+                    idx_int = int(idx)
+                except (TypeError, ValueError):
+                    continue
+                if idx_int not in indices:
+                    indices.append(idx_int)
+        if not indices and getattr(self, "monitor_index", None) is not None:
+            try:
+                indices = [int(self.monitor_index)]
+            except (TypeError, ValueError):
+                pass
+        return indices
+
+    def _relogio_oculto_do_monitor(self, indice_monitor: int) -> bool:
+        """Estado individual do relógio para o monitor (1-based)."""
+        try:
+            indice = int(indice_monitor)
+        except (TypeError, ValueError):
+            return bool(getattr(self, "_relogio_oculto_telao", False))
+        estados = getattr(self, "_relogio_oculto_por_monitor", None)
+        if isinstance(estados, dict) and indice in estados:
+            return bool(estados[indice])
+        return bool(getattr(self, "_relogio_oculto_telao", False))
+
+    def _aplicar_relogio_oculto_por_monitor(self, telao) -> None:
+        """Reaplica as escolhas individuais de relógio no telão/grupo."""
+        if telao is None:
+            return
+        for indice in self._indices_relogio_projecao(telao):
+            oculto = self._relogio_oculto_do_monitor(indice)
+            try:
+                aplicar = getattr(
+                    telao, "definir_relogio_oculto_no_monitor", None)
+                if callable(aplicar):
+                    aplicar(indice, oculto)
+                elif getattr(telao, "_monitor_indice", None) in (None, indice):
+                    telao.definir_relogio_oculto(oculto)
+            except Exception as e:
+                log.exception(
+                    f"Erro ao aplicar o relógio individual no monitor "
+                    f"{indice}: {e}")
+
     def alternar_relogio_telao(self) -> None:
         """Oculta/mostra o relógio e a temperatura no telão (monitor 2).
 
@@ -2536,6 +2621,8 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         """
         novo = not self._relogio_oculto_telao
         self._relogio_oculto_telao = novo
+        for indice in self._indices_relogio_projecao():
+            self._relogio_oculto_por_monitor[indice] = novo
         telao = getattr(self.player, "telao", None)
         if telao is not None:
             try:
@@ -2554,6 +2641,71 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         except Exception as e:
             log.exception(f"Erro ao atualizar o relógio do telão: {e}")
         self._atualizar_botao_relogio_telao()
+        self._atualizar_botoes_relogio_por_monitor()
+
+    def alternar_relogio_monitor(self, indice_monitor: int) -> None:
+        """Oculta/mostra o relógio somente no monitor de projeção indicado.
+
+        Os demais telões permanecem como estão. O estado global é atualizado
+        para refletir se TODOS os monitores estão ocultos.
+        """
+        try:
+            indice = int(indice_monitor)
+        except (TypeError, ValueError):
+            return
+        novo = not self._relogio_oculto_do_monitor(indice)
+        self._relogio_oculto_por_monitor[indice] = novo
+        telao = getattr(self.player, "telao", None)
+        if telao is not None:
+            try:
+                aplicar = getattr(
+                    telao, "definir_relogio_oculto_no_monitor", None)
+                if callable(aplicar):
+                    aplicar(indice, novo)
+                elif getattr(telao, "_monitor_indice", None) in (None, indice):
+                    telao.definir_relogio_oculto(novo)
+            except Exception as e:
+                log.exception(
+                    f"Erro ao ocultar/mostrar o relógio no monitor "
+                    f"{indice}: {e}")
+        indices = self._indices_relogio_projecao()
+        if indices:
+            self._relogio_oculto_telao = all(
+                self._relogio_oculto_do_monitor(i) for i in indices)
+        # Força o redesenho imediato: o cache de hora impediria a atualização.
+        self._ultima_hora_telao = None
+        try:
+            if telao is not None and getattr(telao, "mostrando_relogio", False):
+                hora_atual = datetime.now().strftime("%H:%M")
+                temp_display = (self.temperatura_atual
+                                if self._temperatura_valida() else "")
+                self._ultima_hora_telao = hora_atual
+                self.player.mostrar_relogio(hora_atual, temp_display)
+        except Exception as e:
+            log.exception(f"Erro ao atualizar o relógio do telão: {e}")
+        self._atualizar_botao_relogio_telao()
+        self._atualizar_botoes_relogio_por_monitor()
+
+    def _atualizar_botoes_relogio_por_monitor(self) -> None:
+        """Atualiza os rótulos dos botões individuais de relógio por monitor."""
+        botoes = getattr(self, "_botoes_relogio_por_monitor", None)
+        if not isinstance(botoes, dict):
+            return
+        for indice, dados in botoes.items():
+            try:
+                if isinstance(dados, tuple):
+                    btn, nome = dados
+                else:
+                    btn, nome = dados, f"Monitor {indice}"
+                if not btn.winfo_exists():
+                    continue
+                if self._relogio_oculto_do_monitor(indice):
+                    texto = f"✅ Mostrar relógio — {nome}"
+                else:
+                    texto = f"🚫 Ocultar relógio — {nome}"
+                btn.config(text=texto)
+            except tk.TclError:
+                pass
 
     def _atualizar_botao_relogio_telao(self) -> None:
         """Atualiza o rótulo do botão de mostrar/ocultar o relógio no telão."""
@@ -2807,6 +2959,7 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
         """
         def _update_telao_lazy() -> None:
             rod = False
+            espelhando = False
             if self.player:
                 t = getattr(self.player, "telao", None)
                 if t is None:
@@ -2816,14 +2969,17 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                         pass
                     t = getattr(self.player, "telao", None)
                 rod = getattr(t, "rodando", False)
+                espelhando = bool(getattr(
+                    t, "tem_espelhamento_apresentacao", False))
             if rod:
-                # Só atualiza se o telão estiver no modo relógio
-                # (quando vídeo está tocando, telão está oculto)
-                if self.player.telao.mostrando_relogio:
+                # Só atualiza se o telão estiver no modo relógio; durante o
+                # espelho de apresentação atualiza mais rápido para os quadros
+                # capturados chegarem aos extras sem atraso perceptível.
+                if espelhando or self.player.telao.mostrando_relogio:
                     self.player.telao.update()
             # Mantém o tema (claro/escuro) aplicado a janelas abertas depois
             self._varrer_toplevels_tema()
-            self.root.after(500, _update_telao_lazy)
+            self.root.after(150 if espelhando else 500, _update_telao_lazy)
 
         _update_telao_lazy()
         self.root.mainloop()

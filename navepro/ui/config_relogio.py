@@ -14,6 +14,7 @@ from tkinter import ttk
 
 from navepro.config import SUFIXOS_IMAGEM
 from navepro.core.log import get_logger
+from navepro.core.monitores import _monitor_por_indice, get_monitors_config
 from navepro.core.util_tk import (
     _centralizar_sobre,
     _habilitar_maximizar_janela,
@@ -277,6 +278,47 @@ class ConfigRelogioMixin:
                  text="Ao ocultar, o telão fica só com o fundo (cor ou imagem "
                       "configurada); projeções e contagem/cronômetro continuam "
                       "normais. A escolha vale só nesta sessão.",
+                 font=("Arial", 9), fg='#8b949e', bg='#0d1117',
+                 justify='left', wraplength=620).pack(pady=(0, 6))
+
+        # ── Ocultar o relógio individualmente por monitor de projeção ──
+        tk.Label(tab_relogio,
+                 text="Ocultar o relógio somente em um monitor (individual):",
+                 font=("Arial", 11, "bold"), fg='#58a6ff', bg='#0d1117',
+                 anchor='w').pack(fill='x')
+        self._frame_relogio_por_monitor = tk.Frame(
+            tab_relogio, bg='#0d1117')
+        self._frame_relogio_por_monitor.pack(fill='x', pady=(4, 4))
+        self._botoes_relogio_por_monitor = {}
+        try:
+            indices_relogio = self._indices_relogio_projecao()
+        except Exception:
+            indices_relogio = []
+        if not indices_relogio:
+            tk.Label(self._frame_relogio_por_monitor,
+                     text="Nenhum monitor de projeção disponível.",
+                     font=("Arial", 9), fg='#8b949e', bg='#0d1117',
+                     anchor='w').pack(fill='x')
+        else:
+            monitors = get_monitors_config()
+            for indice in indices_relogio:
+                mon = _monitor_por_indice(monitors, indice)
+                nome = f"Monitor {indice}"
+                if mon is not None:
+                    nome += f" ({mon.name}, {mon.width}x{mon.height})"
+                btn = tk.Button(
+                    self._frame_relogio_por_monitor, text="",
+                    font=("Arial", 11, "bold"), bg='#30363d', fg='white',
+                    activebackground='#6e40c9', activeforeground='white',
+                    command=lambda i=indice: self.alternar_relogio_monitor(i),
+                    cursor='hand2', padx=12, pady=4)
+                btn.pack(fill='x', pady=2)
+                self._botoes_relogio_por_monitor[indice] = (btn, nome)
+        self._atualizar_botoes_relogio_por_monitor()
+        tk.Label(tab_relogio,
+                 text="Cada botão afeta somente o monitor indicado; os demais "
+                      "continuam como estão. Projeções e contagem/cronômetro "
+                      "não são afetados. A escolha vale só nesta sessão.",
                  font=("Arial", 9), fg='#8b949e', bg='#0d1117',
                  justify='left', wraplength=620).pack(pady=(0, 6))
 

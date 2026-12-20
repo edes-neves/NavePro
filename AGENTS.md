@@ -5,8 +5,9 @@ Guia para agentes de IA que trabalham neste repositório. Idioma do projeto:
 
 ## Sobre o projeto
 
-- **O que é:** aplicativo desktop (Python/Tkinter) de projeção multimídia em **dois
-  monitores** para igrejas — monitor 1 controla, monitor 2 é o telão.
+- **O que é:** aplicativo desktop (Python/Tkinter) de projeção multimídia em
+  **vários monitores** para igrejas — o monitor do operador controla e um ou mais
+  monitores de projeção (telões) exibem o mesmo conteúdo.
 - **Repositório:** `github.com/edes-neves/NavePro` · Licença GPLv3.
 - **Principal:** `NavePro.py` (interface + projeção + importadores, ~2,4 mil linhas
   após a extração das janelas e dos blocos de tema/remoto/atualização).
@@ -89,13 +90,13 @@ navepro/
     apoio.py        # helpers de UI compartilhados (menu de contexto, seletor de arquivos)
     navegacao.py    # closures compartilhadas: navegação de slides, indicador, A−/A+, busca com debounce
     painel.py       # widgets do painel do operador (busca, lista, relógio, medidor, controles)
-    config_relogio.py    # configuração (cidade/estado, monitor do telão, player)
+    config_relogio.py    # configuração (cidade/estado, monitores de projeção, player, relógio global/individual)
     tema_painel.py       # tema claro/escuro do painel
     janela_hinos.py janela_biblia.py janela_anuncios.py
     biblia_grade.py      # Bíblia em grade (livros → capítulos → versículos), tela cheia
     janela_ordem_servico.py janela_transferencia.py gerenciador_midias.py
     remoto.py       # controle remoto (token, despacho e handlers do celular)
-    execucao_servico.py  # execução do próximo item da Ordem de Serviço
+    execucao_servico.py  # execução do próximo item da Ordem de Serviço (inicia espelhamento de apresentação/PDF)
     visor_midia.py  # prévia do vídeo no PC (mpv embutido, janela topmost, sincronia)
     atualizacao.py  # janelas/flow de atualização (download, flatpak, instruções)
   core/ambiente.py  # _eh_windows(), _tornar_dpi_aware()
@@ -111,7 +112,7 @@ navepro/
   core/icones.py    # emoji→PNG dos botões (fonte colorida + fallback icones/*.png)
   core/inicializacao.py  # init_db, inicializar_banco/config, uploads, _sincronizar_uploads_midia
   core/log.py       # logging central (nível por NAVEPRO_LOG), usado por NavePro.py e navepro/
-  core/mediaplayer.py  # MediaPlayer: mpv IPC, VLC/SMPlayer, pausa, MPRIS
+  core/mediaplayer.py  # MediaPlayer: mpv IPC, VLC/SMPlayer, pausa, MPRIS, espelhamento de vídeo em vários monitores
   core/monitores.py  # MonitorInfo, get_monitors_config (screeninfo)
   core/paths.py     # _caminho_base/_caminho_recurso (suporta PyInstaller), DATA_USER_DIR, DB_PATH
   core/player.py    # player no Windows (mpv IPC JSON, VLC/SMPlayer detectados, posiciona janela)
@@ -120,7 +121,8 @@ navepro/
   core/servicos.py  # Ordens de Serviço (servicos.json), migração e helpers de itens
   core/slides.py    # montagem de slides (letra/anúncio) e busca por termo
   core/ssl_context.py  # contexto SSL com as CAs do sistema + helper _baixar()
-  core/telao.py     # TelaoWindow: janela de projeção (monitor secundário)
+  core/telao.py     # TelaoWindow: janela de projeção (captura/espelhamento XComposite, navegação, relógio por monitor)
+  core/telao_grupo.py  # TelaoGrupo: fachada dos telões (espelhamento, apresentação, chamadas globais/individuais)
   core/tema.py      # mapa de cores do tema claro (conversão em runtime; telão intocado)
   core/textos.py    # detecção de tipo de arquivo, acentos/normalização, _termo_like
   core/transferencia.py  # exportação/importação portátil (.navepro, ZIP) com backup
@@ -140,7 +142,7 @@ icones/                    # PNGs dos botões (fallback; gerados por gerar_icone
 
 - `midia.db` — SQLite: tabelas `letras`, `versiculos`, `anuncios`, `midia` (+ `midia_fts`).
 - `servicos.json` — Ordem de Serviço (migrada do banco legado).
-- `config.json` — config local (cidade/estado, monitor do telão, player) — **ignorado do git**.
+- `config.json` — config local (cidade/estado, `monitores_projecao` como lista 1-based, player) — **ignorado do git**.
 - `uploads/` — cópias das mídias importadas em anúncios.
 - `anuncios.json` — legado, migrado uma vez para `midia.db`.
 - `navepro.log` — log da aplicação (rotativo, 1 MB × 3); nível por `NAVEPRO_LOG`.
@@ -208,6 +210,36 @@ icones/                    # PNGs dos botões (fallback; gerados por gerar_icone
 - **Players no Windows:** o **VLC não pode** ser reposicionado/redimensionado por
   código (`direct3d11` faz a janela crescer sem parar); usar `--fullscreen --qt-fullscreen-screennumber=<n>`.
   mpv/SMPlayer abrem sem `--fullscreen` e são posicionados via Win32.
+- **Vários monitores / `TelaoGrupo`:** `monitores_projecao` é uma lista 1-based
+  (checkboxes em **Configurar Monitores**). Com 1 monitor o app usa um
+  `TelaoWindow` direto; com 2+ cria um `TelaoWindow` por monitor e devolve um
+  `TelaoGrupo`. Chamadas feitas pelo app são repassadas a TODOS os telões por
+  `__getattr__`; leituras de estado vêm do principal. Operações que devem afetar
+  só um monitor precisam de método explícito no grupo (ex.:
+  `definir_relogio_oculto_no_monitor`), nunca de atribuição direta. A navegação
+  por teclado em um telão individual delega ao grupo via
+  `TelaoWindow._destino_navegacao_slides()`; sem isso só o telão que recebeu a
+  tecla avança. `TelaoWindow._monitor_indice` guarda o índice 1-based do telão.
+  Estado do relógio: `_relogio_oculto_telao` é o global (verdadeiro quando todos
+  estão ocultos) e `_relogio_oculto_por_monitor` guarda a escolha individual da
+  sessão; ao recriar o telão, `_aplicar_relogio_oculto_por_monitor` reaplica o
+  mapa.
+- **Espelhamento de vídeo (2+ monitores):** exige **mpv** instalado (inclusive no
+  Linux); sem ele o app avisa e mantém um player só. O mpv do primeiro monitor
+  toca o áudio (mestre) e os extras rodam mudos (`--mute=yes --ao=null`) com IPC
+  próprio; posição, pausa e volume são sincronizados. Encerre processos extras e
+  remova sockets/pidfiles ao parar. No Windows os players espelhados são
+  posicionados via Win32; no Linux usam `--fullscreen` e `_opcoes_telao_mpv`.
+- **Espelhamento de apresentação/PDF:** o telão principal fica oculto e os extras
+  recebem quadros capturados da janela da apresentação. No GNOME/Wayland o
+  XWayland não desenha a janela na raiz X11 e `PIL.ImageGrab`/`ffmpeg x11grab`
+  pegam tela preta; por isso o backend principal é XComposite
+  (`XCompositeRedirectWindow` + `XCompositeNameWindowPixmap` + `XGetImage` em
+  `TelaoWindow._capturar_com_xcomposite`), usando o alvo de
+  `navepro/core/foco_apresentacao.py`. `ffmpeg` fica fora dos backends no
+  Wayland; em X11/Windows há fallback para Pillow/ffmpeg/ferramentas de captura.
+  O loop de 150 ms atualiza os extras e é interrompido por
+  `TelaoGrupo.parar_espelhamento_apresentacao()`.
 - **Flatpak:** manifest com `finish-args` que dão acesso a `~/.navepro`, players do
   host (`--filesystem=host-os`, `flatpak-spawn`) e D-Bus MPRIS (mpv/smplayer/vlc.
   Runtime `org.freedesktop.Platform//25.08` — o Tcl/Tk é construído no build (8.6.15).
