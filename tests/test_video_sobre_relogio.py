@@ -237,6 +237,8 @@ check("fim do versículo devolve o foco e restaura o relógio",
       avisos_fim == ["fim"] and t._video_ativo is False
       and t.mostrando_relogio is True,
       f"avisos={avisos_fim} video={t._video_ativo}")
+check("fim do versículo abaixa o relógio sob a apresentação",
+      t.root.lowered == 1, str(t.root.lowered))
 
 print("\n" + ("TODOS OS CASOS PASSARAM" if not falhas else f"FALHAS: {falhas}"))
 sys.exit(1 if falhas else 0)

@@ -2808,6 +2808,18 @@ class TelaoWindow:
         temp = getattr(self, "_temp_salvo", "") or ""
         self.mostrar_relogio(datetime.datetime.now().strftime("%H:%M"), temp)
         self.root.update_idletasks()
+        # O relógio é a camada mais baixa do monitor de projeção. Ao voltar de
+        # uma projeção de versículos, a janela do telão ainda pode estar acima
+        # da apresentação externa (o retorno de foco ativa o Impress/PowerPoint,
+        # mas não reordena o telão). Abaixa o relógio antes de devolver o foco,
+        # como já é feito ao fim de um vídeo em `restaurar_tela`. Quando um
+        # espelho de apresentação está ativo, `mostrar_relogio` retoma o espelho
+        # e `mostrando_relogio` fica False: nesse caso não há relógio a abaixar.
+        if self.mostrando_relogio and not getattr(self, "_video_ativo", False):
+            try:
+                self.root.lower()
+            except tk.TclError:
+                pass
         self._avisar_fim_projecao()
     def parar_projecao(self) -> None:
         """Encerra a projeção de texto e restaura o relógio imediatamente."""
