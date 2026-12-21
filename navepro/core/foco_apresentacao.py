@@ -28,8 +28,14 @@ import ctypes
 import ctypes.util
 import os
 import sys
+import threading
 import time
 import unicodedata
+
+# XSetErrorHandler é global no processo: serializa quem troca/restaura o handler
+# (enumeração de janelas na thread do Tk e captura XComposite na thread do
+# espelho de apresentação).
+_X11_ERRO_LOCK = threading.Lock()
 
 # Executáveis que hospedam o modo apresentação. O PowerPoint continua sendo
 # `POWERPNT.EXE` mesmo quando a janela do slide show é criada pela instância
@@ -407,17 +413,18 @@ def _ignorar_erro_x11(_display, _evento):
 @contextlib.contextmanager
 def _silenciar_erros_x11(lib, display):
     """Troca temporariamente o handler de erros X11 e restaura ao final."""
-    anterior = lib.XSetErrorHandler(
-        ctypes.cast(_ignorar_erro_x11, ctypes.c_void_p))
-    try:
-        yield
-    finally:
-        # Drena os erros pendentes ainda com o handler tolerante ativo;
-        # senão um BadWindow pode chegar depois e derrubar o processo.
+    with _X11_ERRO_LOCK:
+        anterior = lib.XSetErrorHandler(
+            ctypes.cast(_ignorar_erro_x11, ctypes.c_void_p))
         try:
-            lib.XSync(display, False)
+            yield
         finally:
-            lib.XSetErrorHandler(anterior)
+            # Drena os erros pendentes ainda com o handler tolerante ativo;
+            # senão um BadWindow pode chegar depois e derrubar o processo.
+            try:
+                lib.XSync(display, False)
+            finally:
+                lib.XSetErrorHandler(anterior)
 
 
 _XLIB = None

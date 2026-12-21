@@ -41,6 +41,7 @@ from navepro.core.ambiente import (
     _eh_wayland,
     _eh_windows,
 )
+from navepro.core.foco_apresentacao import _X11_ERRO_LOCK
 from navepro.core.fontes_pil import (
     _PCT_FONTE_CAIXA,
     _caixa_texto_config,
@@ -1334,10 +1335,12 @@ class TelaoWindow:
         display = x11.XOpenDisplay(None)
         if not display:
             return None
-        anterior = x11.XSetErrorHandler(
-            ctypes.cast(_XCOMP_ERRO, ctypes.c_void_p))
+        anterior = None
         redirecionada = False
+        _X11_ERRO_LOCK.acquire()
         try:
+            anterior = x11.XSetErrorHandler(
+                ctypes.cast(_XCOMP_ERRO, ctypes.c_void_p))
             ev = ctypes.c_int()
             er = ctypes.c_int()
             if not comp.XCompositeQueryExtension(
@@ -1395,16 +1398,20 @@ class TelaoWindow:
         except Exception:
             return None
         finally:
-            if redirecionada:
-                try:
-                    comp.XCompositeUnredirectWindow(display, janela, 0)
-                    x11.XSync(display, False)
-                except Exception:
-                    pass
             try:
-                x11.XSync(display, False)
+                if redirecionada:
+                    try:
+                        comp.XCompositeUnredirectWindow(display, janela, 0)
+                        x11.XSync(display, False)
+                    except Exception:
+                        pass
+                try:
+                    x11.XSync(display, False)
+                finally:
+                    if anterior is not None:
+                        x11.XSetErrorHandler(anterior)
             finally:
-                x11.XSetErrorHandler(anterior)
+                _X11_ERRO_LOCK.release()
                 x11.XCloseDisplay(display)
 
     def _capturar_bruto_tela(self, bbox: tuple):
@@ -1464,14 +1471,36 @@ class TelaoWindow:
             return None
         return self._preparar_quadro_espelhado(img, largura, altura)
 
+    def _capturar_quadro_espelhado_thread(self, bbox: tuple, largura: int,
+                                          altura: int):
+        """Captura um quadro na thread de fundo (XComposite ou backend geral).
+
+        O XComposite também roda aqui: antes ele era feito na thread do Tk
+        dentro de ``_bombejar_espelhamento_tela``, segurando a interface a
+        cada quadro (XGetImage + Pillow da tela inteira).
+        """
+        alvo = getattr(self, "_espelho_alvo_apresentacao", None)
+        if (_eh_linux() and isinstance(alvo, dict) and alvo.get("janela")
+                and _xcomposite_bibliotecas() is not None):
+            try:
+                img = self._capturar_com_xcomposite(bbox)
+            except Exception:
+                img = None
+            if img is not None:
+                self._espelho_xcomposite_ativo = True
+                return self._preparar_quadro_espelhado(img, largura, altura)
+            self._espelho_xcomposite_ativo = False
+        else:
+            self._espelho_xcomposite_ativo = False
+        return self._capturar_quadro_espelhado(bbox, largura, altura)
+
     def _loop_espelhamento_tela(self, bbox: tuple, largura: int,
                                 altura: int, parar) -> None:
         """Thread de captura contínua; só publica quadros quando ativo."""
         while not parar.is_set():
             if (getattr(self, "_espelho_tela_ativo", False)
-                    and not getattr(self, "_espelho_tela_pausado", False)
-                    and not getattr(self, "_espelho_xcomposite_ativo", False)):
-                quadro = self._capturar_quadro_espelhado(
+                    and not getattr(self, "_espelho_tela_pausado", False)):
+                quadro = self._capturar_quadro_espelhado_thread(
                     bbox, largura, altura)
                 if quadro is not None:
                     with self._espelho_tela_lock:
@@ -1554,6 +1583,16 @@ class TelaoWindow:
         except Exception:
             return None
 
+    def _captura_tela_em_thread(self) -> bool:
+        """True se a thread de captura do espelho está viva e trabalhando."""
+        thread = getattr(self, "_espelho_tela_thread", None)
+        if thread is None:
+            return False
+        try:
+            return bool(thread.is_alive())
+        except Exception:
+            return False
+
     def _bombear_espelhamento_tela(self) -> None:
         """Aplica no Tk o quadro mais novo capturado (chamado na thread Tk)."""
         if not getattr(self, "_espelho_tela_ativo", False):
@@ -1562,22 +1601,25 @@ class TelaoWindow:
             return
         quadro = None
         seq = None
-        alvo = getattr(self, "_espelho_alvo_apresentacao", None)
-        if (_eh_linux() and isinstance(alvo, dict) and alvo.get("janela")
-                and _xcomposite_bibliotecas() is not None):
-            bbox = getattr(self, "_espelho_tela_bbox", None)
-            if bbox is not None:
-                try:
-                    img = self._capturar_com_xcomposite(bbox)
-                except Exception:
-                    img = None
-                if img is not None:
-                    quadro = self._preparar_quadro_espelhado(
-                        img, int(bbox[2]) - int(bbox[0]),
-                        int(bbox[3]) - int(bbox[1]))
-            self._espelho_xcomposite_ativo = quadro is not None
-        else:
-            self._espelho_xcomposite_ativo = False
+        if not self._captura_tela_em_thread():
+            # Sem a thread de captura (ex.: chamada direta em testes), mantém
+            # o caminho XComposite síncrono de antes.
+            alvo = getattr(self, "_espelho_alvo_apresentacao", None)
+            if (_eh_linux() and isinstance(alvo, dict) and alvo.get("janela")
+                    and _xcomposite_bibliotecas() is not None):
+                bbox = getattr(self, "_espelho_tela_bbox", None)
+                if bbox is not None:
+                    try:
+                        img = self._capturar_com_xcomposite(bbox)
+                    except Exception:
+                        img = None
+                    if img is not None:
+                        quadro = self._preparar_quadro_espelhado(
+                            img, int(bbox[2]) - int(bbox[0]),
+                            int(bbox[3]) - int(bbox[1]))
+                self._espelho_xcomposite_ativo = quadro is not None
+            else:
+                self._espelho_xcomposite_ativo = False
         if quadro is None:
             with self._espelho_tela_lock:
                 seq = self._espelho_tela_quadro_seq

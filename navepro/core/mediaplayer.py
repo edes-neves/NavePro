@@ -2103,6 +2103,29 @@ class MediaPlayer:
         if mpris_dest is None:
             return
 
+        # O dbus-send é um subprocesso com timeout de 2 s: rodá-lo na thread
+        # do Tk segurava a interface a cada segundo e, se o player/D-Bus não
+        # respondesse, congelava a janela até o timeout. A consulta vai para
+        # uma thread daemon; uma por vez, sem acumular pedidos.
+        if getattr(self, "_dbus_sync_em_andamento", False):
+            return
+        self._dbus_sync_em_andamento = True
+
+        def _consultar_mpris() -> None:
+            try:
+                self._sincronizar_tempo_dbus_agora(mpris_dest)
+            finally:
+                self._dbus_sync_em_andamento = False
+
+        try:
+            threading.Thread(
+                target=_consultar_mpris, daemon=True,
+                name="navepro-mpris-sync").start()
+        except Exception:
+            self._dbus_sync_em_andamento = False
+
+    def _sincronizar_tempo_dbus_agora(self, mpris_dest: str) -> None:
+        """Consulta status/posição no MPRIS (roda fora da thread do Tk)."""
         try:
             # Obtém status e posição em uma única chamada D-Bus
             result = subprocess.run(
@@ -2131,6 +2154,8 @@ class MediaPlayer:
                     except (ValueError, IndexError):
                         pass
 
+            if not self.is_playing:
+                return
             if position_us is not None:
                 position_sec = position_us / 1_000_000
                 if status == 'Playing':
