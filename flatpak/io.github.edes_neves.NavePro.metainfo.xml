@@ -37,6 +37,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.5.1" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Desempenho: sincronia de tempo/estado do player via D-Bus/MPRIS roda em segundo plano, sem congelar a interface quando o player ou o barramento demora a responder</li>
+          <li>Desempenho: captura XComposite e redimensionamento do espelhamento de apresentações saem da thread do Tk para a thread de captura</li>
+          <li>X11: troca e restauração do handler de erros serializadas entre a enumeração de janelas e a captura XComposite</li>
+          <li>Mesmas correções no AppImage, no .exe e no Flatpak</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.0" date="2026-12-20">
       <description>
         <ul>

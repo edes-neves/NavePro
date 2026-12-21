@@ -607,6 +607,20 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ## 📜 Histórico recente
 
+### 2.5.1
+
+- **Desempenho — sincronia de mídia sem travar a interface**: a consulta
+  D-Bus/MPRIS do tempo e estado do player (Linux/Flatpak) agora roda em segundo
+  plano, uma por vez; o painel não congela mais por até 2 s a cada segundo
+  quando o player ou o barramento demora a responder.
+- **Desempenho — espelhamento de apresentações**: a captura XComposite e o
+  redimensionamento dos quadros saem da thread do Tk e passam para a thread de
+  captura; a janela do operador continua responsiva durante a apresentação
+  espelhada em vários monitores.
+- **X11**: troca e restauração do handler de erros do X11 serializadas entre a
+  enumeração de janelas e a captura XComposite.
+- **Pacotes**: mesmas correções no AppImage, no .exe e no Flatpak.
+
 ### 2.5.0
 
 - **Vários monitores de projeção**: escolha o monitor do operador e um ou mais
