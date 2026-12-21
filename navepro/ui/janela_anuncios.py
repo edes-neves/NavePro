@@ -1117,11 +1117,17 @@ class JanelaAnunciosMixin:
                 tem_posicao = bool(prefe_w and prefe_h and prefe_x and prefe_y)
 
                 if tem_posicao:
-                    # Formato novo (virtual 1440x1080): usa o que foi salvo.
-                    novo_w = _clamp_v(int(prefe_w), MINV_V, area_wv)
-                    novo_h = _clamp_v(int(prefe_h), MINV_V, area_hv)
-                    novo_x = _clamp_v(int(prefe_x), LIN_V, VW - LIN_V - novo_w)
-                    novo_y = _clamp_v(int(prefe_y), LIN_V, VH - LIN_V - novo_h)
+                    # Formato novo (virtual 1440x1080): usa o que foi salvo
+                    # sem alterar a configuração persistida (a imagem só muda
+                    # quando o operador a redimensionar/mover e salvar).
+                    novo_w = _clamp_v(int(prefe_w), MINV_V,
+                                      max(MINV_V, VW - 2 * LIN_V))
+                    novo_h = _clamp_v(int(prefe_h), MINV_V,
+                                      max(MINV_V, VH - 2 * LIN_V))
+                    novo_x = _clamp_v(int(prefe_x), LIN_V,
+                                      max(LIN_V, VW - LIN_V - novo_w))
+                    novo_y = _clamp_v(int(prefe_y), LIN_V,
+                                      max(LIN_V, VH - LIN_V - novo_h))
                 elif prefe_w and prefe_h:
                     # Migra config antiga (canvas 320x250, sem posição): escala
                     # para o espaço virtual e mantém o layout à direita.
@@ -1142,7 +1148,12 @@ class JanelaAnunciosMixin:
 
                 pos = {"x": novo_x, "y": novo_y, "w": novo_w, "h": novo_h}
                 tam = pos
-                tam_img.update({"w": novo_w, "h": novo_h, "x": novo_x, "y": novo_y})
+                if not (prefe_w and prefe_h):
+                    # Sem tamanho salvo: grava o tamanho inicial da imagem.
+                    # Com posição (ou config legada) salva, preserva o valor
+                    # original até o operador redimensionar/mover e salvar.
+                    tam_img.update({"w": novo_w, "h": novo_h,
+                                    "x": novo_x, "y": novo_y})
 
                 PREVIEW_OK = [True]
                 _photo_atual = [None]
@@ -1201,19 +1212,6 @@ class JanelaAnunciosMixin:
                             px - s // 2, py - s // 2, px + s // 2, py + s // 2,
                             fill=cor, outline='white')
 
-                def _alca_em(px, py, prefixo):
-                    for nome in ("nw", "n", "ne", "w", "e", "sw", "s", "se"):
-                        it_id = itens.get(prefixo + "_" + nome)
-                        if it_id is None:
-                            continue
-                        try:
-                            bx1, by1, bx2, by2 = canvas.coords(it_id)
-                        except tk.TclError:
-                            continue
-                        if bx1 <= px <= bx2 and by1 <= py <= by2:
-                            return nome
-                    return None
-
                 def _renderizar_texto_caixa():
                     """Desenha a caixa de texto (contorno + alças + conteúdo).
 
@@ -1261,7 +1259,7 @@ class JanelaAnunciosMixin:
                             cy_txt = 0
                         elif cy_txt + alt_bloco > CH:
                             cy_txt = max(0, CH - alt_bloco)
-                        pt = -max(8, int(round(layout["tamanho"] * ESCALA)))
+                        pt = -max(1, int(round(layout["tamanho"] * ESCALA)))
                         for i, ln in enumerate(layout["linhas"]):
                             x = (layout["padding"]
                                  + (layout["largura_util"]
@@ -1286,9 +1284,12 @@ class JanelaAnunciosMixin:
                         familia = _fonte_familia_do_pil(fonte_pil)
                         passo = fonte_pil.size + max(1, fonte_pil.size // 5)
                         cx = px + pw // 2
-                        # Mesmo travamento do telão: o bloco fica centralizado
-                        # na caixa, mas não sai do espaço virtual 1440x1080.
-                        alt_bloco = int(passo * len(linhas) * ESCALA)
+                        # Fonte em pixels (negativa), igual ao tamanho medido
+                        # pelo PIL: o texto acompanha a caixa sem vazar dela.
+                        # Cada linha é desenhada na posição calculada (sem
+                        # re-quebra do Tk, que poderia criar linhas extras).
+                        pt = -max(1, int(round(fonte_pil.size * ESCALA)))
+                        alt_bloco = int(round(passo * len(linhas) * ESCALA))
                         cy_txt = py + ph // 2 - alt_bloco // 2
                         if cy_txt < 0:
                             cy_txt = 0
@@ -1297,10 +1298,9 @@ class JanelaAnunciosMixin:
                         for i, ln in enumerate(linhas):
                             if ln:
                                 itens["t_txt_" + str(i)] = canvas.create_text(
-                                    cx, cy_txt + i * passo * ESCALA, text=ln,
-                                    anchor='n', width=pw, fill='#c9d1d9',
-                                    font=(familia, max(
-                                        8, int(fonte_pil.size * ESCALA)), 'bold'))
+                                    cx, cy_txt + int(round(i * passo * ESCALA)),
+                                    text=ln, anchor='n', fill='#c9d1d9',
+                                    font=(familia, pt, 'bold'))
                     # Alças do texto por cima do conteúdo.
                     _desenhar_alcas(px, py, pw, ph, "t_", '#e3b341')
 
@@ -1308,10 +1308,6 @@ class JanelaAnunciosMixin:
                     _limpar_canvas()
                     w, h = tam["w"], tam["h"]
                     x, y = pos["x"], pos["y"]
-                    tam_img["x"] = int(x)
-                    tam_img["y"] = int(y)
-                    tam_img["w"] = int(w)
-                    tam_img["h"] = int(h)
                     # 1) texto em caixa ajustável (posição/tamanho próprios)
                     _renderizar_texto_caixa()
                     # 2) imagem, na posição ajustada
@@ -1332,7 +1328,8 @@ class JanelaAnunciosMixin:
                     _desenhar_alcas(px, py, pw, ph, "h_", '#58a6ff')
 
                 _estado = {"modo": None, "alvo": None, "alca": None,
-                           "press_px": (0, 0), "ix": 0, "iy": 0, "iw": 0, "ih": 0}
+                           "press_px": (0, 0), "ix": 0, "iy": 0, "iw": 0,
+                           "ih": 0, "moveu": False}
                 _estado_final = [True]
 
                 def _em_retangulo_img(px, py):
@@ -1350,27 +1347,58 @@ class JanelaAnunciosMixin:
                     th = max(60, int(tam_txt.get("h") or 60))
                     return (tx <= vx <= tx + tw and ty <= vy <= ty + th)
 
+                def _alca_proxima(px, py):
+                    """(alvo, alça) da alça mais próxima do clique.
+
+                    As alças da imagem e do texto podem se sobrepor quando as
+                    caixas ficam lado a lado: escolher pela distância ao centro
+                    evita que um clique na alça amarela do texto redimensione
+                    a imagem (e vice-versa). Empate mantém a imagem na frente.
+                    """
+                    melhor = None
+                    for prefixo, alvo in (("h_", "img"), ("t_", "txt")):
+                        for nome in ("nw", "n", "ne", "w", "e",
+                                     "sw", "s", "se"):
+                            it_id = itens.get(prefixo + "_" + nome)
+                            if it_id is None:
+                                continue
+                            try:
+                                bx1, by1, bx2, by2 = canvas.coords(it_id)
+                            except tk.TclError:
+                                continue
+                            if not (bx1 <= px <= bx2 and by1 <= py <= by2):
+                                continue
+                            dist = ((px - (bx1 + bx2) / 2.0) ** 2
+                                    + (py - (by1 + by2) / 2.0) ** 2)
+                            if melhor is None or dist < melhor[0] - 1e-9:
+                                melhor = (dist, alvo, nome)
+                    if melhor is None:
+                        return None, None
+                    return melhor[1], melhor[2]
+
                 def _on_press(e):
-                    _estado.update({"modo": None, "alvo": None, "alca": None})
-                    alca_i = _alca_em(e.x, e.y, "h_")
-                    if alca_i:
+                    _estado.update({"modo": None, "alvo": None, "alca": None,
+                                    "moveu": False})
+                    alvo_alca, alca_nome = _alca_proxima(e.x, e.y)
+                    if alvo_alca == "img":
                         _estado.update({"modo": "resize", "alvo": "img",
-                                        "alca": alca_i, "press_px": (e.x, e.y),
+                                        "alca": alca_nome,
+                                        "press_px": (e.x, e.y),
                                         "ix": pos["x"], "iy": pos["y"],
                                         "iw": tam["w"], "ih": tam["h"]})
+                        return
+                    if alvo_alca == "txt":
+                        _estado.update({"modo": "resize", "alvo": "txt",
+                                        "alca": alca_nome,
+                                        "press_px": (e.x, e.y),
+                                        "ix": tam_txt["x"], "iy": tam_txt["y"],
+                                        "iw": tam_txt["w"], "ih": tam_txt["h"]})
                         return
                     if _em_retangulo_img(e.x, e.y):
                         _estado.update({"modo": "move", "alvo": "img",
                                         "alca": None, "press_px": (e.x, e.y),
                                         "ix": pos["x"], "iy": pos["y"],
                                         "iw": tam["w"], "ih": tam["h"]})
-                        return
-                    alca_t = _alca_em(e.x, e.y, "t_")
-                    if alca_t:
-                        _estado.update({"modo": "resize", "alvo": "txt",
-                                        "alca": alca_t, "press_px": (e.x, e.y),
-                                        "ix": tam_txt["x"], "iy": tam_txt["y"],
-                                        "iw": tam_txt["w"], "ih": tam_txt["h"]})
                         return
                     if _em_retangulo_txt(e.x, e.y):
                         _estado.update({"modo": "move", "alvo": "txt",
@@ -1446,6 +1474,7 @@ class JanelaAnunciosMixin:
                 def _on_motion(e):
                     if not _estado["modo"]:
                         return
+                    _estado["moveu"] = True
                     if _estado["alvo"] == "img":
                         vals, lw = pos, tam_img
                     else:
@@ -1461,20 +1490,26 @@ class JanelaAnunciosMixin:
 
                 def _on_release(e):
                     if _estado["modo"]:
-                        if _estado.get("alvo") == "txt" and _estado["modo"] == "resize":
-                            _redimensionar_alca(tam_txt, e, final=True)
-                        elif _estado.get("alvo") == "img" and _estado["modo"] == "resize":
-                            _redimensionar_alca(pos, e, final=True)
-                        elif _estado.get("modo") == "move":
-                            if _estado.get("alvo") == "txt":
-                                tam_txt.update({"x": int(tam_txt["x"]),
-                                                 "y": int(tam_txt["y"])})
-                            else:
-                                tam_img.update({"x": int(pos["x"]),
-                                                 "y": int(pos["y"])})
+                        if _estado.get("moveu"):
+                            if (_estado.get("alvo") == "txt"
+                                    and _estado["modo"] == "resize"):
+                                _redimensionar_alca(tam_txt, e, final=True)
+                            elif (_estado.get("alvo") == "img"
+                                    and _estado["modo"] == "resize"):
+                                _redimensionar_alca(pos, e, final=True)
+                            elif _estado.get("modo") == "move":
+                                if _estado.get("alvo") == "txt":
+                                    tam_txt.update({"x": int(tam_txt["x"]),
+                                                     "y": int(tam_txt["y"])})
+                                else:
+                                    tam_img.update({"x": int(pos["x"]),
+                                                     "y": int(pos["y"]),
+                                                     "w": int(pos["w"]),
+                                                     "h": int(pos["h"])})
                         _estado["modo"] = None
                         _estado["alvo"] = None
                         _estado["alca"] = None
+                        _estado["moveu"] = False
                         # Re-aplica alças sob a prévia final
                         _redesenhar(final=True)
 

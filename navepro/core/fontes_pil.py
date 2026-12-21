@@ -162,7 +162,17 @@ def _carregar_fonte_pil(tamanho: int, negrito: bool = True):
 
 
 def _quebrar_linhas_medindo(draw, texto: str, largura_max: int, fonte) -> list[str]:
-    """Quebra o texto em linhas que cabem em 'largura_max' (medição real)."""
+    """Quebra o texto em linhas que cabem em 'largura_max' (medição real).
+
+    Palavras maiores que a caixa (ex.: URLs ou sequências sem espaço) são
+    quebradas por caractere para o texto nunca ultrapassar a largura.
+    """
+    def _cabe(parte: str) -> bool:
+        try:
+            return draw.textlength(parte, font=fonte) <= largura_max
+        except Exception:
+            return len(parte) * fonte.size * 0.6 <= largura_max
+
     linhas: list[str] = []
     for bloco in (texto or "").split("\n"):
         if not bloco.strip():
@@ -172,16 +182,22 @@ def _quebrar_linhas_medindo(draw, texto: str, largura_max: int, fonte) -> list[s
         atual = ""
         for p in palavras:
             tent = f"{atual} {p}".strip()
-            try:
-                cabe = draw.textlength(tent, font=fonte) <= largura_max
-            except Exception:
-                cabe = len(tent) * fonte.size * 0.6 <= largura_max
-            if cabe:
+            if _cabe(tent):
                 atual = tent
             else:
                 if atual:
                     linhas.append(atual)
-                atual = p
+                    atual = ""
+                if _cabe(p):
+                    atual = p
+                else:
+                    # Palavra sozinha não cabe na largura: parte em pedaços.
+                    for caractere in p:
+                        if atual and not _cabe(atual + caractere):
+                            linhas.append(atual)
+                            atual = caractere
+                        else:
+                            atual += caractere
         if atual:
             linhas.append(atual)
     return linhas
@@ -328,30 +344,40 @@ def _calcular_texto_em_caixa(texto: str, caixa_larg: int, caixa_alt: int,
     texto_fonte = (texto or "")
 
     def _medir(tam: int) -> tuple:
-        """(fonte, linhas, altura do bloco) para a fonte de tamanho 'tam'."""
+        """(fonte, linhas, altura do bloco, largura máxima) para 'tam'."""
         fonte = _carregar_fonte_pil(tam)
         linhas = _quebrar_linhas_medindo(desenho, texto_fonte, larg, fonte)
         tam_linha = fonte.size + max(1, fonte.size // 5)
-        return fonte, linhas, tam_linha * max(1, len(linhas))
+        larg_max = 0.0
+        for linha_texto in linhas:
+            try:
+                larg_max = max(
+                    larg_max, float(desenho.textlength(linha_texto, font=fonte)))
+            except Exception:
+                larg_max = max(
+                    larg_max, len(linha_texto) * fonte.size * 0.6)
+        return fonte, linhas, tam_linha * max(1, len(linhas)), larg_max
 
     base = max(12, min(400, int(round(alt * (base_pct or _PCT_FONTE_CAIXA)))))
-    # Procura o MAIOR tamanho que cabe em 'limite'. A lista de tamanhos fixos
-    # anterior fazia o A+/A− "empacar" num valor da lista (e às vezes até
-    # diminuir a fonte), então o operador não conseguia mexer no tamanho.
-    # Primeiro desce (pulando pelo tamanho estimado, para não ficar lento com
-    # texto longo) e depois sobe em passos pequenos até não caber mais: assim
-    # o resultado acompanha o A−/A+ e nunca diminui sozinho.
+    # Procura o MAIOR tamanho que cabe em 'limite' (altura) e na largura da
+    # caixa — inclusive quando uma palavra sozinha é mais larga que a caixa.
+    # A lista de tamanhos fixos anterior fazia o A+/A− "empacar" num valor da
+    # lista (e às vezes até diminuir a fonte), então o operador não conseguia
+    # mexer no tamanho. Primeiro desce (pulando pelo tamanho estimado, para
+    # não ficar lento com texto longo) e depois sobe em passos pequenos até
+    # não caber mais: assim o resultado acompanha o A−/A+ e nunca diminui
+    # sozinho.
     tam = base
-    fonte, linhas, bloco = _medir(tam)
-    while bloco > limite and tam > 12:
-        passo = max(1, int(tam * 0.03))
-        alvo = max(12, min(int(tam * limite / max(1, bloco)) - passo, tam - 1))
+    fonte, linhas, bloco, larg_max = _medir(tam)
+    while (bloco > limite or larg_max > larg) and tam > 4:
+        fator = min(1.0, limite / max(1, bloco), larg / max(1, larg_max))
+        alvo = max(4, min(tam - 1, int(tam * fator) - 1))
         tam = alvo
-        fonte, linhas, bloco = _medir(tam)
+        fonte, linhas, bloco, larg_max = _medir(tam)
     while tam < base:
         maior = min(base, tam + max(1, int(tam * 0.03)))
-        f2, l2, b2 = _medir(maior)
-        if b2 > limite:
+        f2, l2, b2, lm2 = _medir(maior)
+        if b2 > limite or lm2 > larg:
             break
         tam, fonte, linhas = maior, f2, l2
     return fonte, linhas
@@ -430,6 +456,18 @@ def _quebrar_linhas_ricas(runs: list, largura_max: int, fontes: dict,
                 largura_atual += w
             continue
         w = _largura(parte, negrito)
+        if w > largura_max and len(parte) > 1:
+            # Palavra sozinha mais larga que a caixa (ex.: URL): quebra por
+            # caractere para nunca ultrapassar a largura útil.
+            if atual:
+                _fechar()
+            for caractere in parte:
+                wc = _largura(caractere, negrito)
+                if atual and largura_atual + wc > largura_max:
+                    _fechar()
+                atual.append((caractere, negrito, cor, wc))
+                largura_atual += wc
+            continue
         if atual and largura_atual + w > largura_max:
             _fechar()
         atual.append((parte, negrito, cor, w))
@@ -482,14 +520,14 @@ def _layout_texto_rico(texto: str, caixa_larg: int, caixa_alt: int,
     base = max(12, min(400, int(round(alt * (base_pct or _PCT_FONTE_CAIXA)))))
     tam = base
     fontes, linhas, larguras, altura_linha, bloco, larg_max = _medir(tam)
-    # Mínimo de 8 px: é o menor tamanho que a prévia e o telão desenham, então
-    # encolher abaixo disso só faria o layout medir uma coisa e desenhar
-    # outra. Texto muito longo numa caixa pequena chega nesse piso.
-    while (bloco > alt_util or larg_max > larg_util) and tam > 8:
+    # Piso de 4 px: a prévia desenha em pixels negativos (proporcionais ao
+    # tamanho medido), então o layout pode encolher até caber mesmo em caixas
+    # muito pequenas. Texto muito longo numa caixa pequena chega nesse piso.
+    while (bloco > alt_util or larg_max > larg_util) and tam > 4:
         fator = min(1.0,
                     alt_util / max(1, bloco),
                     larg_util / max(1, larg_max))
-        tam = max(8, min(tam - 1, int(tam * fator) - 1))
+        tam = max(4, min(tam - 1, int(tam * fator) - 1))
         fontes, linhas, larguras, altura_linha, bloco, larg_max = _medir(tam)
     while tam < base:
         maior = min(base, tam + max(1, int(tam * 0.03)))

@@ -214,11 +214,20 @@ check("editor: prévia tem botão de cor", "colorchooser.askcolor" in _SRC)
 check("editor: prévia tem botão de limpar", "_formatar_limpar" in _SRC)
 check("editor: prévia usa o layout de texto rico", "_layout_texto_rico" in _SRC)
 check("editor: trechos ricos são desenhados em pixels (não em pontos)",
-      '-max(8, int(round(layout["tamanho"] * ESCALA)))' in _SRC)
+      '-max(1, int(round(layout["tamanho"] * ESCALA)))' in _SRC)
+check("editor: texto simples também é desenhado em pixels",
+      'pt = -max(1, int(round(fonte_pil.size * ESCALA)))' in _SRC)
 _TELAO_SRC = open(os.path.join(RAIZ, "navepro", "core", "telao.py"),
                   encoding="utf-8").read()
 check("telão: trechos ricos são desenhados em pixels (não em pontos)",
-      '-max(8, min(300, int(layout["tamanho"])))' in _TELAO_SRC)
+      '-max(1, min(300, int(layout["tamanho"])))' in _TELAO_SRC)
+check("telão: texto simples também é desenhado em pixels",
+      'pt = -max(1, min(300, int(fonte_pil.size)))' in _TELAO_SRC)
+
+layout_palavra = _layout_texto_rico("W" * 80, 200, 200)
+check("ajuste: palavra maior que a caixa é quebrada e cabe na largura",
+      layout_palavra["largura_max"] <= layout_palavra["largura_util"] + 1,
+      f'{layout_palavra["largura_max"]} > {layout_palavra["largura_util"]}')
 
 # ── projeção simples usa o texto sem as marcas ──────────────────────
 from navepro.core.anuncios import _montar_slides_anuncio_servico  # noqa: E402

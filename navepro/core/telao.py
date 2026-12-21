@@ -2495,7 +2495,7 @@ class TelaoWindow:
                 topo = 0
             elif topo + alt_bloco > alt_tela:
                 topo = max(0, alt_tela - alt_bloco)
-            pt = -max(8, min(300, int(layout["tamanho"])))
+            pt = -max(1, min(300, int(layout["tamanho"])))
             for i, linha in enumerate(layout["linhas"]):
                 x = (cx + layout["padding"]
                      + (layout["largura_util"]
@@ -2521,7 +2521,7 @@ class TelaoWindow:
             texto, cw, ch, base_pct=_PCT_FONTE_CAIXA * escala,
             limite_alt=limite)
         familia = _fonte_familia_do_pil(fonte_pil)
-        pt = max(8, min(300, int(fonte_pil.size)))
+        pt = -max(1, min(300, int(fonte_pil.size)))
         passo = fonte_pil.size + max(1, fonte_pil.size // 5)
         self.canvas.itemconfig(
             self.overlay_text,
