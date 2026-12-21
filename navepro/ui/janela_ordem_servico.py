@@ -2755,7 +2755,7 @@ class JanelaOrdemServicoMixin:
                      bg='#0d1117', font=("Arial", 10)).pack(side='left')
             entry_midia_num = tk.Entry(_linha_midia_num,
                                        textvariable=midia_num_var,
-                                       width=8, font=("Arial", 11), bg='#21262d',
+                                       width=40, font=("Arial", 11), bg='#21262d',
                                        fg='#f0c040', insertbackground='#f0c040',
                                        bd=0, highlightthickness=0)
             entry_midia_num.pack(side='left', padx=(4, 8), ipady=2)
@@ -2763,7 +2763,7 @@ class JanelaOrdemServicoMixin:
                      fg='#8b949e', bg='#0d1117',
                      font=("Arial", 9)).pack(side='left')
 
-            preview_midia = tk.Text(midia_frame, height=3, wrap='word',
+            preview_midia = tk.Text(midia_frame, height=6, wrap='word',
                                     font=("Arial", 9), bg='#161b22', fg='#c9d1d9',
                                     relief='flat', state='disabled',
                                     exportselection=False)
@@ -2786,46 +2786,139 @@ class JanelaOrdemServicoMixin:
                 numero = registro.get("id")
                 return f"{numero}. {nome}" if numero is not None else nome
 
-            def _mostrar_preview_midia(texto: str) -> None:
+            _estado_midia = {
+                "rows": [], "selecionado": None, "id": None, "manual": False,
+            }
+            _estado_prev_midia = {"timer": None}
+
+            def _selecionar_resultado_midia(indice: int) -> None:
+                rows = _estado_midia.get("rows") or []
+                if not (0 <= indice < len(rows)):
+                    return
+                _estado_midia["selecionado"] = indice
+                _estado_midia["id"] = rows[indice].get("id")
+                _estado_midia["manual"] = True
+                try:
+                    preview_midia.tag_remove(
+                        "midia_resultado_sel", "1.0", tk.END)
+                    preview_midia.tag_add(
+                        "midia_resultado_sel",
+                        f"{indice + 1}.0", f"{indice + 1}.end")
+                    preview_midia.tag_raise("midia_resultado_sel")
+                except tk.TclError:
+                    pass
+
+            def _ao_clicar_resultado_midia(event=None) -> str:
+                timer = _estado_prev_midia.get("timer")
+                if timer is not None:
+                    try:
+                        add_win.after_cancel(timer)
+                    except tk.TclError:
+                        pass
+                    _estado_prev_midia["timer"] = None
+                try:
+                    idx = preview_midia.index(f"@{event.x},{event.y}")
+                    linha = int(str(idx).split(".")[0]) - 1
+                except (tk.TclError, AttributeError, ValueError):
+                    return "break"
+                _selecionar_resultado_midia(linha)
+                return "break"
+
+            def _mostrar_preview_midia(texto: str, resultados=None,
+                                       selecionado=None) -> None:
                 try:
                     preview_midia.config(state='normal')
                     preview_midia.delete('1.0', tk.END)
                     preview_midia.insert(tk.END, texto)
-                    preview_midia.config(state='disabled')
+                    preview_midia.tag_delete("midia_resultado")
+                    preview_midia.tag_delete("midia_resultado_sel")
+                    if resultados:
+                        for i in range(len(resultados)):
+                            preview_midia.tag_add(
+                                "midia_resultado",
+                                f"{i + 1}.0", f"{i + 1}.end")
+                        if selecionado is not None:
+                            preview_midia.tag_add(
+                                "midia_resultado_sel",
+                                f"{selecionado + 1}.0",
+                                f"{selecionado + 1}.end")
+                            preview_midia.tag_configure(
+                                "midia_resultado_sel",
+                                background="#1f6feb", foreground="#ffffff")
+                            preview_midia.tag_raise("midia_resultado_sel")
+                    preview_midia.bind("<Button-1>",
+                                       _ao_clicar_resultado_midia)
+                    preview_midia.config(
+                        state='disabled',
+                        cursor='hand2' if resultados else '')
                 except tk.TclError:
                     pass
+
+            def _resultados_midia(termo: str) -> list[dict]:
+                """Todas as mídias do tipo selecionado que contêm o termo."""
+                tipo_busca = tipo_var.get()
+                if tipo_busca not in ("video", "audio"):
+                    tipo_busca = "video"
+                return _buscar_midia_por_termo(termo, tipo=tipo_busca)
 
             def _resolver_midia():
                 """Resolve o nº/nome digitado → mídia do acervo.
 
-                Retorna (ok, msg_erro, ref_display, ref_id).
+                Retorna (ok, msg_erro, ref_display, ref_id). Se o operador
+                clicou num item da lista, usa o item selecionado; senão, o
+                primeiro resultado.
                 """
                 termo = midia_num_var.get().strip()
                 if not termo:
                     return (False,
                             "Informe o número ou o nome do vídeo/música.",
                             "", None)
-                tipo_busca = tipo_var.get()
-                if tipo_busca not in ("video", "audio"):
-                    tipo_busca = "video"
-                rows_match = _buscar_midia_por_termo(termo, tipo=tipo_busca)
+                rows_match = _resultados_midia(termo)
                 if not rows_match:
                     return (False,
                             f'Nenhum vídeo/música encontrado para: "{termo}".',
                             "", None)
-                ref_midia = rows_match[0]
+                ref_midia = None
+                id_sel = _estado_midia.get("id")
+                if id_sel is not None:
+                    for r in rows_match:
+                        if r.get("id") == id_sel:
+                            ref_midia = r
+                            break
+                if ref_midia is None:
+                    ref_midia = rows_match[0]
                 return (True, "", _rotulo_midia(ref_midia),
                         ref_midia.get("id"))
 
             def _atualizar_preview_midia(*_args) -> None:
                 termo = midia_num_var.get().strip()
                 if not termo:
+                    _estado_midia.update(
+                        rows=[], selecionado=None, id=None, manual=False)
                     _mostrar_preview_midia("")
                     return
-                res = _resolver_midia()
-                _mostrar_preview_midia(res[2] if res[0] else res[1])
-
-            _estado_prev_midia = {"timer": None}
+                rows_match = _resultados_midia(termo)
+                if not rows_match:
+                    _estado_midia.update(
+                        rows=[], selecionado=None, id=None, manual=False)
+                    _mostrar_preview_midia(
+                        f'Nenhum vídeo/música encontrado para: "{termo}".')
+                    return
+                selecionado = None
+                id_atual = _estado_midia.get("id")
+                if _estado_midia.get("manual") and id_atual is not None:
+                    for i, r in enumerate(rows_match):
+                        if r.get("id") == id_atual:
+                            selecionado = i
+                            break
+                if selecionado is None:
+                    selecionado = 0
+                _estado_midia["rows"] = rows_match
+                _estado_midia["selecionado"] = selecionado
+                _estado_midia["id"] = rows_match[selecionado].get("id")
+                _mostrar_preview_midia(
+                    "\n".join(_rotulo_midia(r) for r in rows_match),
+                    rows_match, selecionado)
 
             def _confirmar_preview_midia() -> None:
                 _estado_prev_midia["timer"] = None
@@ -2837,6 +2930,7 @@ class JanelaOrdemServicoMixin:
                 _atualizar_preview_midia()
 
             def _agendar_preview_midia(*_args) -> None:
+                _estado_midia["manual"] = False
                 timer = _estado_prev_midia.get("timer")
                 if timer is not None:
                     try:
@@ -3374,8 +3468,8 @@ class JanelaOrdemServicoMixin:
                 else:
                     youtube_frame.pack_forget()
                     youtube_var.set(False)
-                _aplicar_geometria("700x620" if t == "video"
-                                   else "700x570" if t == "audio"
+                _aplicar_geometria("700x680" if t == "video"
+                                   else "700x630" if t == "audio"
                                    else "700x600" if t == "versiculo"
                                    else "700x600" if t == "hino"
                                    else "700x510" if t == "anuncio"
