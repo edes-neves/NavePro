@@ -47,14 +47,19 @@ tk = TkArredondado(tk)
 
 class JanelaTransferenciaMixin:
     def janela_transferencia(
-            self, parent: tk.Misc | None = None) -> None:
-        """Janela para levar anúncios e ordens de serviço a outro computador.
+            self, parent: tk.Misc | None = None,
+            incluir_servicos: bool = True) -> None:
+        """Janela para levar anúncios (e ordens) a outro computador.
 
-        Exporta um arquivo .navepro (anúncios + ordens + mídias) e importa de
-        volta. A importação cria um backup antes de mexer em qualquer coisa.
+        Com `incluir_servicos=True` (botão da Ordem de Serviço), exporta e
+        importa anúncios + ordens + mídias/apresentações. Com
+        `incluir_servicos=False` (botão dos Anúncios), o arquivo leva só os
+        anúncios e as mídias deles, sem tocar nas ordens de serviço locais.
+        A importação cria um backup antes de mexer em qualquer coisa.
         """
         janela = tk.Toplevel(self.root)
-        janela.title("🔄 Transferir Anúncios e Ordens de Serviço")
+        janela.title("🔄 Transferir Anúncios e Ordens de Serviço"
+                     if incluir_servicos else "🔄 Transferir Anúncios")
         janela.geometry("640x620")
         janela.configure(bg='#0d1117')
         if parent is not None:
@@ -87,25 +92,42 @@ class JanelaTransferenciaMixin:
             return b
 
         # ── Explicação ──
+        if incluir_servicos:
+            texto_exp = (
+                "Gere um arquivo .navepro no computador de origem e importe-o "
+                "no outro.\nVem junto: os anúncios, as ordens de serviço "
+                "(com os itens\napontando para os anúncios certos), as mídias "
+                "usadas pelos anúncios\ne as apresentações (PowerPoint/Impress) "
+                "usadas nas ordens.\n\n🛡️ Antes de importar, o NavePro "
+                "salva um backup em ~/.navepro/backups —\nnada do que já "
+                "existe é apagado sem esse backup.")
+        else:
+            texto_exp = (
+                "Gere um arquivo .navepro no computador de origem e importe-o "
+                "no outro.\nVem junto: os anúncios (textos, slides, imagens "
+                "etc.) e as mídias\nusadas por eles. As ordens de serviço da "
+                "Ordem de Projeção não entram\nneste arquivo.\n\n🛡️ Antes de "
+                "importar, o NavePro salva um backup em ~/.navepro/backups —\n"
+                "nada do que já existe é apagado sem esse backup.")
         tk.Label(
-            janela,
-            text=("Gere um arquivo .navepro no computador de origem e importe-o "
-                  "no outro.\nVem junto: os anúncios, as ordens de serviço "
-                  "(com os itens\napontando para os anúncios certos), as mídias "
-                  "usadas pelos anúncios\ne as apresentações (PowerPoint/Impress) "
-                  "usadas nas ordens.\n\n🛡️ Antes de importar, o NavePro "
-                  "salva um backup em ~/.navepro/backups —\nnada do que já "
-                  "existe é apagado sem esse backup."),
+            janela, text=texto_exp,
             justify='left', font=("Arial", 10), fg='#c9d1d9', bg='#0d1117',
             wraplength=590).pack(anchor='w', padx=18, pady=(12, 2))
 
         # ── Exportar ──
         box_exp = _caixa("📤  Exportar deste computador")
+        texto_exportar = (
+            "Cria um arquivo para levar em um pendrive, e-mail ou nuvem. "
+            "Ele fica, por\npadrão, na pasta que você escolher (sugerimos a "
+            "sua pasta pessoal).")
+        if not incluir_servicos:
+            texto_exportar = (
+                "Cria um arquivo somente com os anúncios (textos, slides, "
+                "imagens etc.).\nEle fica, por padrão, na pasta que você "
+                "escolher (sugerimos a sua pasta pessoal).")
         tk.Label(box_exp, font=("Arial", 10), fg='#8b949e', bg='#161b22',
                  justify='left', wraplength=560,
-                 text=("Cria um arquivo para levar em um pendrive, e-mail ou "
-                       "nuvem. Ele fica, por\npadrão, na pasta que você "
-                       "escolher (sugerimos a sua pasta pessoal).")
+                 text=texto_exportar
                  ).pack(anchor='w', padx=12)
 
         def _exportar():
@@ -122,20 +144,34 @@ class JanelaTransferenciaMixin:
             if not escolhidos:
                 return
             destino = escolhidos[0]
-            incluir = tkinter.messagebox.askyesno(
-                "📤 Incluir as mídias dos anúncios?",
+            pergunta_midia = (
                 "Incluir imagens, PDFs, áudio e vídeo usados nos anúncios?\n\n"
                 "✅ Sim (recomendado): o arquivo fica maior, mas os anúncios\n"
                 "    funcionam no outro computador com as mídias.\n\n"
                 "⚠️ Não: o arquivo fica pequeno, mas as mídias NÃO vêm junto\n"
                 "    (os textos, as ordens e as apresentações das ordens\n"
-                "    vêm de qualquer forma).",
+                "    vêm de qualquer forma).")
+            if not incluir_servicos:
+                pergunta_midia = (
+                    "Incluir imagens, PDFs, áudio e vídeo usados nos anúncios?"
+                    "\n\n"
+                    "✅ Sim (recomendado): o arquivo fica maior, mas os "
+                    "anúncios\n    funcionam no outro computador com as "
+                    "mídias.\n\n"
+                    "⚠️ Não: o arquivo fica pequeno, mas as mídias NÃO vêm "
+                    "junto\n    (os textos dos anúncios vêm de qualquer "
+                    "forma).")
+            incluir = tkinter.messagebox.askyesno(
+                "📤 Incluir as mídias dos anúncios?", pergunta_midia,
                 parent=janela)
             _rodar(
                 "Exportando…",
                 lambda prog: exportar_transferencia(
-                    destino, _listar_anuncios_db(), _carregar_servicos_json(),
-                    incluir_midia=incluir, progresso=prog),
+                    destino, _listar_anuncios_db(),
+                    _carregar_servicos_json() if incluir_servicos
+                    else {"servicos": []},
+                    incluir_midia=incluir, progresso=prog,
+                    incluir_servicos=incluir_servicos),
                 _exportou)
 
         _botao(box_exp, "📤  Exportar…", '#1f6feb', 'white', _exportar)
@@ -148,14 +184,27 @@ class JanelaTransferenciaMixin:
                       "existe aqui:"
                  ).pack(anchor='w', padx=12)
 
-        MODOS = (
-            ("somar",
-             "➕  Somar — acrescenta o que ainda não existe (recomendado)"),
-            ("atualizar",
-             "🔄  Atualizar — troca o conteúdo do anúncio/ordem de mesmo nome"),
-            ("substituir",
-             "♻️  Substituir tudo — apaga os anúncios e ordens deste PC"),
-        )
+        if incluir_servicos:
+            MODOS = (
+                ("somar",
+                 "➕  Somar — acrescenta o que ainda não existe "
+                 "(recomendado)"),
+                ("atualizar",
+                 "🔄  Atualizar — troca o conteúdo do anúncio/ordem de "
+                 "mesmo nome"),
+                ("substituir",
+                 "♻️  Substituir tudo — apaga os anúncios e ordens deste PC"),
+            )
+        else:
+            MODOS = (
+                ("somar",
+                 "➕  Somar — acrescenta os anúncios que ainda não existem "
+                 "(recomendado)"),
+                ("atualizar",
+                 "🔄  Atualizar — troca o conteúdo do anúncio de mesmo nome"),
+                ("substituir",
+                 "♻️  Substituir tudo — apaga os anúncios deste PC"),
+            )
         for valor, rotulo in MODOS:
             tk.Radiobutton(box_imp, text=rotulo, variable=var_modo,
                            value=valor, font=("Arial", 10), fg='#c9d1d9',
@@ -175,12 +224,20 @@ class JanelaTransferenciaMixin:
                 return
             arquivo = escolhidos[0]
             modo = var_modo.get()
-            if modo == "substituir" and not tkinter.messagebox.askyesno(
-                    "♻️  Substituir tudo mesmo?",
-                    "Os anúncios e as ordens de serviço DESTE computador serão\n"
-                    "apagados e trocados pelos que estão no arquivo.\n\n"
+            aviso_substituir = (
+                "Os anúncios e as ordens de serviço DESTE computador serão\n"
+                "apagados e trocados pelos que estão no arquivo.\n\n"
+                "🛡️ Antes disso, o NavePro salva um backup em\n"
+                "~/.navepro/backups.\n\nTem certeza que deseja continuar?")
+            if not incluir_servicos:
+                aviso_substituir = (
+                    "Os anúncios DESTE computador serão\napagados e trocados "
+                    "pelos que estão no arquivo.\nAs ordens de serviço não "
+                    "são alteradas.\n\n"
                     "🛡️ Antes disso, o NavePro salva um backup em\n"
-                    "~/.navepro/backups.\n\nTem certeza que deseja continuar?",
+                    "~/.navepro/backups.\n\nTem certeza que deseja continuar?")
+            if modo == "substituir" and not tkinter.messagebox.askyesno(
+                    "♻️  Substituir tudo mesmo?", aviso_substituir,
                     parent=janela):
                 return
             _rodar(
@@ -193,7 +250,8 @@ class JanelaTransferenciaMixin:
                     copiar_midia=_copiar_arquivo_uploads,
                     excluir_anuncios=_excluir_anuncios_db,
                     salvar_servicos=_salvar_servicos_json,
-                    modo=modo, progresso=prog),
+                    modo=modo, progresso=prog,
+                    incluir_servicos=incluir_servicos),
                 _importou)
 
         _botao(box_imp, "📥  Importar…", '#8b5cf6', 'white', _importar)
@@ -210,15 +268,19 @@ class JanelaTransferenciaMixin:
         def _exportou(resumo: dict):
             midia = resumo.get("midia") or 0
             apresentacoes = resumo.get("apresentacoes") or 0
-            linhas = [f"Arquivo salvo em:\n\n{resumo['destino']}",
-                      f"\n{resumo['anuncios']} anúncio(s) e "
-                      f"{resumo['servicos']} ordem(ns) de serviço."]
+            if incluir_servicos:
+                linhas = [f"Arquivo salvo em:\n\n{resumo['destino']}",
+                          f"\n{resumo['anuncios']} anúncio(s) e "
+                          f"{resumo['servicos']} ordem(ns) de serviço."]
+            else:
+                linhas = [f"Arquivo salvo em:\n\n{resumo['destino']}",
+                          f"\n{resumo['anuncios']} anúncio(s)."]
             if midia:
                 linhas.append(f"{midia} mídia(s) foram incluídas.")
             elif resumo["anuncios"]:
                 linhas.append("\nNenhuma mídia foi incluída (você escolheu "
                               "não incluir).")
-            if apresentacoes:
+            if apresentacoes and incluir_servicos:
                 linhas.append(f"{apresentacoes} apresentação(ões) das ordens "
                               f"foi/foram incluída(s).")
             tkinter.messagebox.showinfo(
@@ -229,13 +291,19 @@ class JanelaTransferenciaMixin:
             linhas = [
                 f"Anúncios novos: {resumo['anuncios_novos']}",
                 f"Anúncios atualizados: {resumo['anuncios_atualizados']}",
-                f"Anúncios mantidos como estavam: {resumo['anuncios_ignorados']}",
-                f"Ordens de serviço novas: {resumo['servicos_novos']}",
-                f"Ordens atualizadas: {resumo['servicos_atualizados']}",
-                f"Mídias copiadas para este computador: {resumo['midia_copiada']}",
-                f"Apresentações copiadas para este computador: "
-                f"{resumo.get('apresentacoes_copiadas', 0)}",
+                f"Anúncios mantidos como estavam: "
+                f"{resumo['anuncios_ignorados']}",
+                f"Mídias copiadas para este computador: "
+                f"{resumo['midia_copiada']}",
             ]
+            if incluir_servicos:
+                linhas[3:3] = [
+                    f"Ordens de serviço novas: {resumo['servicos_novos']}",
+                    f"Ordens atualizadas: {resumo['servicos_atualizados']}",
+                ]
+                linhas.append(
+                    f"Apresentações copiadas para este computador: "
+                    f"{resumo.get('apresentacoes_copiadas', 0)}")
             if resumo.get("backup"):
                 linhas.append(f"\n🛡️ Backup do que estava aqui antes:\n"
                               f"{resumo['backup']}")

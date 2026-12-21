@@ -282,19 +282,23 @@ def exportar_transferencia(
         incluir_midia: bool = True,
         incluir_apresentacoes: bool = True,
         progresso: Callable[[str], None] | None = None,
+        incluir_servicos: bool = True,
 ) -> dict:
     """Escreve o arquivo .navepro com anúncios, ordens, mídia e apresentações.
 
     As apresentações usadas nas ordens entram sempre junto (a não ser que
     `incluir_apresentacoes=False`, usado no backup para não duplicar
-    arquivos grandes). Returns um resumo {anuncios, servicos, midia,
-    apresentacoes, destino}.
+    arquivos grandes). Com `incluir_servicos=False` (botão da janela
+    Anúncios), o pacote leva só os anúncios e as mídias deles — sem ordens
+    de serviço nem apresentações. Returns um resumo {anuncios, servicos,
+    midia, apresentacoes, destino}.
     """
+    servicos_exportados = servicos if incluir_servicos else {"servicos": []}
     mapa = _mapa_de_midia(anuncios) if incluir_midia else {}
-    mapa_apres = _mapa_de_apresentacoes(servicos) \
-        if incluir_apresentacoes else {}
+    mapa_apres = _mapa_de_apresentacoes(servicos_exportados) \
+        if (incluir_apresentacoes and incluir_servicos) else {}
     servicos_portateis = _servicos_portateis(
-        servicos, mapa_apresentacoes=mapa_apres)
+        servicos_exportados, mapa_apresentacoes=mapa_apres)
     arquivos = sorted(mapa.items(), key=lambda par: par[1])
     arquivos_apres = sorted(mapa_apres.items(), key=lambda par: par[1])
     destino = os.path.abspath(os.path.expanduser(destino))
@@ -318,15 +322,18 @@ def exportar_transferencia(
                     dados.get("config_midia") or "", mapa)
                 lista_para_zip.append(dados)
 
-            _aviso("Gravando anúncios e ordens de serviço…")
+            _aviso("Gravando anúncios e ordens de serviço…"
+                   if incluir_servicos else "Gravando anúncios…")
             zf.writestr(
                 ARQ_MANIFESTO,
                 json.dumps({
                     "formato": FORMATO_TRANSFERENCIA,
                     "app": "NavePro",
                     "criado_em": datetime.now().isoformat(timespec="seconds"),
+                    "inclui_servicos": bool(incluir_servicos),
                     "anuncios": len(lista_para_zip),
-                    "servicos": len((servicos or {}).get("servicos") or []),
+                    "servicos": len(
+                        (servicos_exportados or {}).get("servicos") or []),
                     "midia": len(arquivos),
                     "apresentacoes": len(arquivos_apres),
                 }, ensure_ascii=False, indent=2))
@@ -360,7 +367,7 @@ def exportar_transferencia(
     resumo = {
         "destino": destino,
         "anuncios": len(anuncios),
-        "servicos": len((servicos or {}).get("servicos") or []),
+        "servicos": len((servicos_exportados or {}).get("servicos") or []),
         "midia": len(arquivos),
         "apresentacoes": len(arquivos_apres),
     }
@@ -466,8 +473,12 @@ def _abrir_pacote(arquivo: str) -> dict:
         log.exception(f"⚠️ Erro ao ler a transferência: {e}")
         raise ValueError(
             "Não foi possível ler o arquivo de transferência.") from None
+    inclui_servicos = manifest.get("inclui_servicos", True)
+    if not isinstance(inclui_servicos, bool):
+        inclui_servicos = True
     return {"manifest": manifest, "anuncios": anuncios,
-            "servicos": servicos, "temp_dir": temp_dir}
+            "servicos": servicos, "temp_dir": temp_dir,
+            "inclui_servicos": inclui_servicos}
 
 
 def _membros_usados(anuncios: list[dict]) -> list[str]:
@@ -635,6 +646,7 @@ def importar_transferencia(
         salvar_servicos: Callable[[dict], bool] | None = None,
         modo: str = "somar",
         progresso: Callable[[str], None] | None = None,
+        incluir_servicos: bool = True,
 ) -> dict:
     """Importa anúncios e ordens de um .navepro no NavePro atual.
 
@@ -643,6 +655,11 @@ def importar_transferencia(
                        / nome da ordem, sem tocar no que já existe;
       * "atualizar"   substitui o conteúdo do anúncio/ordem de mesmo nome;
       * "substituir"  apaga os anúncios locais e deixa só os importados.
+
+    Com `incluir_servicos=False` (botão da janela Anúncios), mexe só nos
+    anúncios — as ordens de serviço locais ficam intactas. Um pacote
+    exportado só com anúncios também não altera as ordens mesmo quando
+    importado pela janela da Ordem de Serviço.
 
     Nunca apaga dados sem antes criar um backup (criar_backup).
     """
@@ -677,10 +694,14 @@ def importar_transferencia(
             temp_dir, _membros_usados(anuncios), copiar_midia, avisos)
         resumo["midia_copiada"] = len(midia_local)
 
-        apresentacoes_local = _copiar_midia_do_pacote(
-            temp_dir, _membros_apresentacao_usados(pacote["servicos"]),
-            copiar_midia, avisos)
-        resumo["apresentacoes_copiadas"] = len(apresentacoes_local)
+        importar_ordens = bool(incluir_servicos) and bool(
+            pacote.get("inclui_servicos", True))
+        apresentacoes_local: dict[str, str] = {}
+        if importar_ordens:
+            apresentacoes_local = _copiar_midia_do_pacote(
+                temp_dir, _membros_apresentacao_usados(pacote["servicos"]),
+                copiar_midia, avisos)
+            resumo["apresentacoes_copiadas"] = len(apresentacoes_local)
 
         if modo == "substituir":
             ids_locais = [a.get("id") for a in listar_anuncios()
@@ -737,50 +758,53 @@ def importar_transferencia(
             resumo["anuncios_novos"] += 1
 
         # Ordens de serviço (o arquivo do PC de origem traz ids próprios).
-        _aviso("Importando ordens de serviço…")
-        if modo == "substituir":
-            servicos["servicos"] = []
-        locais_por_nome = {
-            normalizar_texto(s.get("nome") or ""): s
-            for s in servicos.get("servicos") or [] if isinstance(s, dict)
-        }
-        prox_item = _proximo_item_id(servicos)
-        usados_serv = {s.get("id") for s in servicos.get("servicos") or []}
-        prox_serv = 1
-        novas: list[dict] = []
-        for serv in pacote["servicos"].get("servicos") or []:
-            if not isinstance(serv, dict):
-                continue
-            nome = serv.get("nome") or ""
-            alvo = locais_por_nome.get(normalizar_texto(nome))
-            if alvo is not None and modo == "atualizar":
-                alvo["itens"], prox_item = _converter_itens(
+        if importar_ordens:
+            _aviso("Importando ordens de serviço…")
+            if modo == "substituir":
+                servicos["servicos"] = []
+            locais_por_nome = {
+                normalizar_texto(s.get("nome") or ""): s
+                for s in servicos.get("servicos") or [] if isinstance(s, dict)
+            }
+            prox_item = _proximo_item_id(servicos)
+            usados_serv = {s.get("id")
+                           for s in servicos.get("servicos") or []}
+            prox_serv = 1
+            novas: list[dict] = []
+            for serv in pacote["servicos"].get("servicos") or []:
+                if not isinstance(serv, dict):
+                    continue
+                nome = serv.get("nome") or ""
+                alvo = locais_por_nome.get(normalizar_texto(nome))
+                if alvo is not None and modo == "atualizar":
+                    alvo["itens"], prox_item = _converter_itens(
+                        serv.get("itens") or [], mapa_anuncios, nome, avisos,
+                        prox_item, apresentacoes_local)
+                    resumo["servicos_atualizados"] += 1
+                    continue
+                if alvo is not None:
+                    resumo["servicos_ignorados"] += 1
+                    continue
+                itens, prox_item = _converter_itens(
                     serv.get("itens") or [], mapa_anuncios, nome, avisos,
                     prox_item, apresentacoes_local)
-                resumo["servicos_atualizados"] += 1
-                continue
-            if alvo is not None:
-                resumo["servicos_ignorados"] += 1
-                continue
-            itens, prox_item = _converter_itens(
-                serv.get("itens") or [], mapa_anuncios, nome, avisos,
-                prox_item, apresentacoes_local)
-            while prox_serv in usados_serv:
-                prox_serv += 1
-            novo = dict(serv)
-            novo["id"] = prox_serv
-            usados_serv.add(prox_serv)
-            novo["itens"] = itens
-            novas.append(novo)
-        servicos.setdefault("servicos", []).extend(novas)
-        resumo["servicos_novos"] = len(novas)
-        servicos["_proximo_id_servico"] = max(
-            [s.get("id") or 0 for s in servicos.get("servicos") or []
-             if isinstance(s, dict)] + [0]) + 1
-        servicos["_proximo_id_item"] = prox_item
+                while prox_serv in usados_serv:
+                    prox_serv += 1
+                novo = dict(serv)
+                novo["id"] = prox_serv
+                usados_serv.add(prox_serv)
+                novo["itens"] = itens
+                novas.append(novo)
+            servicos.setdefault("servicos", []).extend(novas)
+            resumo["servicos_novos"] = len(novas)
+            servicos["_proximo_id_servico"] = max(
+                [s.get("id") or 0 for s in servicos.get("servicos") or []
+                 if isinstance(s, dict)] + [0]) + 1
+            servicos["_proximo_id_item"] = prox_item
 
-        if salvar_servicos and not salvar_servicos(servicos):
-            raise ValueError("Não foi possível gravar as ordens de serviço.")
+            if salvar_servicos and not salvar_servicos(servicos):
+                raise ValueError(
+                    "Não foi possível gravar as ordens de serviço.")
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 

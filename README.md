@@ -294,9 +294,15 @@ winget install yt-dlp.yt-dlp
 
 ### 🔄 Transferir anúncios e Ordem de Serviço
 
-O botão **🔄 Transferir** (em Anúncios e na Ordem de Serviço) usa o mesmo seletor
-de arquivos do app:
+O botão **🔄 Transferir** usa o mesmo seletor de arquivos do app, mas o escopo
+depende da janela:
 
+- Pela janela **Anúncios** (**🔄 Transferir (PC↔PC)**): exporta/importa somente os
+  anúncios (textos, slides, imagens etc.) e as mídias deles, sem incluir nem
+  alterar as ordens de serviço da Ordem de Projeção.
+- Pela janela **Ordem de Projeção** (**🔄 Transferir**): exporta/importa a
+  programação completa — anúncios, ordens de serviço e apresentações usadas
+  nas ordens.
 - **Transferir…** grava um arquivo `.navepro` (nome sugerido
   `NavePro-Transferencia-<data>.navepro`). Se o nome digitado for uma pasta, o
   seletor **entra** nela; se já existir, pergunta antes de sobrescrever.

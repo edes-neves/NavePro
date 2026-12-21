@@ -480,7 +480,8 @@ class JanelaAnunciosMixin:
                   ).pack(side='left', padx=3)
         tk.Button(btn_frame, text="🔄 Transferir (PC↔PC)", font=("Arial", 11, "bold"),
                   bg='#2f6f47', fg='white', activebackground='#3f8f57',
-                  command=lambda: self.janela_transferencia(janela),
+                  command=lambda: self.janela_transferencia(
+                      janela, incluir_servicos=False),
                   cursor='hand2', padx=12, pady=4
                   ).pack(side='left', padx=3)
         tk.Button(btn_frame, text="🎨 Projeção", font=("Arial", 11, "bold"),
