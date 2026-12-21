@@ -82,6 +82,25 @@ check("console do apresentador não é confundido com o slide show",
 check("escolhe o slide show e não o console, ambos em tela cheia",
       foco._escolher_janela([console, impress, slideshow], ALVO) is slideshow)
 
+# GNOME/Wayland: o XWayland expõe o frame do mutter como pai do cliente, com
+# o mesmo título e geometria. A captura precisa guardar a janela cliente.
+frame_mutter = janela(
+    18, "Apresentando: Culto Domingo", "mutter-x11-frames mutter-x11-frames",
+    "mutter-x11-fram", pid=2848)
+cliente_impress = janela(
+    19, "Apresentando: Culto Domingo", "Soffice soffice", "soffice.bin",
+    pid=321)
+check("frame do mutter é descartado na pontuação",
+      foco._pontuar_janela(frame_mutter, ALVO) < 0,
+      str(foco._pontuar_janela(frame_mutter, ALVO)))
+check("no empate frame/cliente escolhe a janela cliente do Impress",
+      foco._escolher_janela([frame_mutter, cliente_impress], ALVO)
+      is cliente_impress)
+check("cliente do Impress é reconhecido como slide show",
+      foco._parece_apresentacao(cliente_impress, ALVO) and
+      foco._pontuar_janela(cliente_impress, ALVO) >= 120,
+      str(foco._pontuar_janela(cliente_impress, ALVO)))
+
 escolhida = foco._escolher_janela([editor, navepro, impress, slideshow], ALVO)
 check("escolhe a janela do slide show entre as candidatas",
       escolhida is slideshow, str(escolhida and escolhida.get("id")))
@@ -214,8 +233,10 @@ controle_primario = janela(16, "Culto — LibreOffice Impress",
                            "libreoffice", "soffice.bin", x=0, y=0)
 outro_app = janela(17, "Firefox", "firefox", "firefox",
                    x=1920, y=0)
+slideshow_cliente = janela(
+    18, "Apresentando: Culto", "Soffice soffice", "soffice.bin")
 janelas = [apresentacao, editor_telao, console_telao,
-           controle_primario, outro_app]
+           controle_primario, outro_app, slideshow_cliente]
 movidas = []
 focadas_pos = []
 _orig_varrer = foco._varrer_janelas_x11
@@ -236,6 +257,8 @@ try:
           10 not in [m[0] for m in movidas], str(movidas))
     check("não move janelas de outros aplicativos",
           17 not in [m[0] for m in movidas], str(movidas))
+    check("não move o slide show mesmo se a captura apontar outro id",
+          18 not in [m[0] for m in movidas], str(movidas))
     check("não mexe na janela de controle que já está no primário",
           16 not in [m[0] for m in movidas], str(movidas))
     check("devolve o foco à apresentação depois de mover o controle",

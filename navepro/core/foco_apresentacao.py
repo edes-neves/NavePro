@@ -78,6 +78,28 @@ def _nome_arquivo(caminho: str | None) -> str:
     return _normalizar(base)
 
 
+def _eh_janela_embrulho(janela: dict) -> bool:
+    """True para a moldura X11 do mutter (não é a janela cliente).
+
+    No GNOME/Wayland o XWayland expõe o frame `mutter-x11-frames` como
+    pai da janela real do aplicativo, com o mesmo título e geometria. Se
+    a captura guardar o frame em vez do cliente, ativar o foco atinge uma
+    janela errada e o reposicionamento do LibreOffice pode confundir o
+    próprio slide show com uma janela de controle.
+    """
+    classe = _normalizar(janela.get("classe"))
+    processo = _normalizar(os.path.basename(janela.get("processo") or ""))
+    return "mutter-x11-frames" in classe or processo.startswith("mutter")
+
+
+def _eh_processo_apresentacao(janela: dict) -> bool:
+    """True se processo ou classe pertencem a um app de apresentação."""
+    processo = _normalizar(os.path.basename(janela.get("processo") or ""))
+    classe = _normalizar(janela.get("classe"))
+    return (processo in _PROCESSOS_APRESENTACAO
+            or any(marca in classe for marca in _PROCESSOS_APRESENTACAO))
+
+
 def _pontuar_janela(janela: dict, alvo: dict) -> int:
     """Pontua uma janela candidata a ser a apresentação em curso.
 
@@ -92,6 +114,8 @@ def _pontuar_janela(janela: dict, alvo: dict) -> int:
 
     if titulo in _TITULOS_NAVEPRO or processo.startswith("navepro"):
         return -1
+    if _eh_janela_embrulho(janela):
+        return -1
 
     pontos = -1
     # `screenClass` é a janela do slide show do PowerPoint no Windows —
@@ -105,8 +129,7 @@ def _pontuar_janela(janela: dict, alvo: dict) -> int:
     # No Flatpak o player roda no host e o /proc do sandbox não enxerga o
     # processo; a classe X11 (ex.: libreoffice/soffice) continua visível e
     # mantém a mesma pontuação que o nome do processo dava no AppImage/.exe.
-    if (processo in _PROCESSOS_APRESENTACAO
-            or any(marca in classe for marca in _PROCESSOS_APRESENTACAO)):
+    if _eh_processo_apresentacao(janela):
         pontos = max(pontos, 50)
     if pontos < 0:
         return -1
@@ -137,16 +160,17 @@ def _pontuar_janela(janela: dict, alvo: dict) -> int:
 
 
 def _escolher_janela(candidatas: list[dict], alvo: dict) -> dict | None:
-    """Escolhe a melhor candidata (maior pontuação; área como desempate)."""
+    """Escolhe a melhor candidata (pontuação; cliente/processo; área)."""
     melhor: dict | None = None
-    melhor_chave = (-1, -1)
+    melhor_chave = (-1, False, -1)
     for janela in candidatas:
         largura = int(janela.get("largura") or 0)
         altura = int(janela.get("altura") or 0)
         if largura <= 0 or altura <= 0:
             continue
         pontos = _pontuar_janela(janela, alvo)
-        chave = (pontos, largura * altura)
+        chave = (pontos, _eh_processo_apresentacao(janela),
+                 largura * altura)
         if pontos >= 0 and chave > melhor_chave:
             melhor, melhor_chave = janela, chave
     return melhor
@@ -673,6 +697,8 @@ def _eh_controle_libreoffice(janela: dict, alvo: dict) -> bool:
     if not _eh_janela_libreoffice(janela):
         return False
     titulo = _normalizar(janela.get("titulo"))
+    if any(marca in titulo for marca in _MARCAS_TITULO):
+        return False
     nome = _nome_arquivo(alvo.get("caminho"))
     if nome and len(nome) >= 3 and nome in titulo:
         return True
