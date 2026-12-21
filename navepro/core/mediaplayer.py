@@ -548,8 +548,11 @@ class MediaPlayer:
 
     def _montar_comando_mpv_espelhado(self, arquivo: str, monitor,
                                       indice_zero: int, ipc_caminho: str,
-                                      mudo: bool) -> list[str]:
+                                      mudo: bool,
+                                      posicao_inicial: float = 0.0,
+                                      iniciar_pausado: bool = False) -> list[str]:
         exe = localizar_executavel("mpv") or "mpv"
+        _pos = max(0.0, float(posicao_inicial or 0.0))
         if _eh_windows():
             cmd = [
                 exe, '--no-border', '--really-quiet', '--no-terminal',
@@ -563,6 +566,10 @@ class MediaPlayer:
                 '--really-quiet', '--no-terminal',
                 f'--input-ipc-server={ipc_caminho}', '--keep-open=no',
             ]
+        if _pos > 0:
+            cmd.append(f'--start={_pos:.3f}')
+        if iniciar_pausado:
+            cmd.append('--pause')
         if mudo:
             cmd += ['--mute=yes', '--ao=null']
         if _eh_url(arquivo):
@@ -609,6 +616,11 @@ class MediaPlayer:
                 pass
             return
         entrada["ipc"] = cliente
+        if entrada.get("pausado"):
+            try:
+                cliente.definir_pausa(True, timeout=0.5)
+            except Exception:
+                pass
         if entrada.get("mestre"):
             if not entrada.get("ativo"):
                 entrada["ipc"] = None
@@ -726,8 +738,66 @@ class MediaPlayer:
         for entrada in extras:
             self._encerrar_entrada_espelhada(entrada)
 
+    def _lancar_entrada_espelhada(self, arquivo: str, indice_config: int,
+                                  monitor, indice_zero: int, mestre: bool,
+                                  posicao_inicial: float = 0.0,
+                                  iniciar_pausado: bool = False) -> dict:
+        """Lança uma instância do mpv (mestre ou extra) e liga o IPC."""
+        self._contador_pipe += 1
+        ipc_caminho = _caminho_ipc_mpv_espelhado(self._contador_pipe)
+        if not _eh_windows():
+            try:
+                os.remove(ipc_caminho)
+            except OSError:
+                pass
+        cmd = self._montar_comando_mpv_espelhado(
+            arquivo, monitor, indice_zero, ipc_caminho,
+            mudo=not mestre, posicao_inicial=posicao_inicial,
+            iniciar_pausado=iniciar_pausado)
+        env, pidfile = self._ambiente_mpv_espelhado(mestre, indice_config)
+        log.info("🎬 Executando (espelho %s): %s",
+                 "mestre" if mestre else f"monitor {indice_config}",
+                 ' '.join(cmd))
+        creationflags = 0
+        if _eh_windows():
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(
+            cmd, start_new_session=True, env=env,
+            creationflags=creationflags)
+        entrada = {
+            "indice": indice_config,
+            "monitor": monitor,
+            "monitor_nome": getattr(monitor, "name", ""),
+            "arquivo": arquivo,
+            "processo": proc,
+            "ipc": None,
+            "ipc_caminho": ipc_caminho,
+            "pidfile": pidfile,
+            "ativo": True,
+            "mestre": mestre,
+            "pausado": bool(iniciar_pausado),
+        }
+        if mestre:
+            with self._process_lock:
+                self._process = proc
+                self._player_pid = proc.pid
+            self._pipe_mpv = ipc_caminho
+            self._player_mestre_espelho = entrada
+        threading.Thread(
+            target=self._conectar_ipc_mpv_espelhado,
+            args=(entrada,), daemon=True,
+            name=f"navepro-ipc-espelho-{indice_config}").start()
+        if _eh_windows():
+            threading.Thread(
+                target=self._posicionar_player_espelhado_windows,
+                args=(entrada,), daemon=True,
+                name=f"navepro-pos-espelho-{indice_config}").start()
+        return entrada
+
     def _iniciar_reproducao_espelhada(self, arquivo: str, mx: int, my: int,
-                                      mw: int, mh: int) -> bool:
+                                      mw: int, mh: int,
+                                      posicao_inicial: float = 0.0,
+                                      iniciar_pausado: bool = False) -> bool:
         configs = self._config_monitores_espelho()
         if len(configs) < 2:
             return False
@@ -737,60 +807,17 @@ class MediaPlayer:
         self._player_em_uso = "mpv"
         self._lancamento_desanexado = False
         self._extras_ultima_sync = 0.0
-        creationflags = 0
-        if _eh_windows():
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         lancados: list[dict] = []
         try:
             for posicao, (indice_config, monitor, indice_zero) in enumerate(configs):
                 mestre = posicao == 0
-                self._contador_pipe += 1
-                ipc_caminho = _caminho_ipc_mpv_espelhado(self._contador_pipe)
-                if not _eh_windows():
-                    try:
-                        os.remove(ipc_caminho)
-                    except OSError:
-                        pass
-                cmd = self._montar_comando_mpv_espelhado(
-                    arquivo, monitor, indice_zero, ipc_caminho,
-                    mudo=not mestre)
-                env, pidfile = self._ambiente_mpv_espelhado(mestre, posicao)
-                log.info("🎬 Executando (espelho %d/%d): %s",
-                         posicao + 1, len(configs), ' '.join(cmd))
-                proc = subprocess.Popen(
-                    cmd, start_new_session=True, env=env,
-                    creationflags=creationflags)
-                entrada = {
-                    "indice": indice_config,
-                    "monitor": monitor,
-                    "monitor_nome": getattr(monitor, "name", ""),
-                    "arquivo": arquivo,
-                    "processo": proc,
-                    "ipc": None,
-                    "ipc_caminho": ipc_caminho,
-                    "pidfile": pidfile,
-                    "ativo": True,
-                    "mestre": mestre,
-                    "pausado": False,
-                }
+                entrada = self._lancar_entrada_espelhada(
+                    arquivo, indice_config, monitor, indice_zero, mestre,
+                    posicao_inicial=posicao_inicial,
+                    iniciar_pausado=iniciar_pausado)
                 lancados.append(entrada)
-                if mestre:
-                    with self._process_lock:
-                        self._process = proc
-                        self._player_pid = proc.pid
-                    self._pipe_mpv = ipc_caminho
-                    self._player_mestre_espelho = entrada
-                else:
+                if not mestre:
                     self._players_extras.append(entrada)
-                threading.Thread(
-                    target=self._conectar_ipc_mpv_espelhado,
-                    args=(entrada,), daemon=True,
-                    name=f"navepro-ipc-espelho-{posicao}").start()
-                if _eh_windows():
-                    threading.Thread(
-                        target=self._posicionar_player_espelhado_windows,
-                        args=(entrada,), daemon=True,
-                        name=f"navepro-pos-espelho-{posicao}").start()
         except Exception as e:
             log.exception("❌ Erro ao iniciar player espelhado: %s", e)
             for entrada in lancados:
@@ -806,9 +833,179 @@ class MediaPlayer:
             self._pipe_mpv = ""
             return False
         self.is_playing = True
-        self.is_paused = False
-        self._iniciar_fade_entrada()
+        self.is_paused = bool(iniciar_pausado)
+        self._killed_intentionally = False
+        if not self.is_paused:
+            self._iniciar_fade_entrada()
         return True
+
+    def _arquivo_atual_reproducao(self) -> str:
+        """Caminho/URL da faixa em reprodução (ou string vazia)."""
+        playlist = list(getattr(self, "playlist", None) or [])
+        try:
+            indice = int(getattr(self, "index", 0) or 0)
+        except (TypeError, ValueError):
+            return ""
+        if 0 <= indice < len(playlist):
+            return playlist[indice]
+        return ""
+
+    def _ajustar_extras_espelho(self, arquivo: str, configs, manter_indice,
+                                posicao_inicial: float = 0.0,
+                                iniciar_pausado: bool = False) -> None:
+        """Adiciona/remove mpvs extras mantendo o mestre (ou player único)."""
+        try:
+            manter = int(manter_indice)
+        except (TypeError, ValueError):
+            manter = None
+        desejados = [c for c in configs if int(c[0]) != manter]
+        desejados_idx = {int(c[0]) for c in desejados}
+        extras = list(getattr(self, "_players_extras", None) or [])
+        mantidos = []
+        for entrada in extras:
+            try:
+                idx = int(entrada.get("indice"))
+            except (TypeError, ValueError):
+                idx = None
+            if idx is not None and idx in desejados_idx:
+                mantidos.append(entrada)
+                continue
+            try:
+                self._encerrar_entrada_espelhada(entrada)
+            except Exception:
+                pass
+        self._players_extras = mantidos
+        ocupados = set()
+        for entrada in mantidos:
+            try:
+                ocupados.add(int(entrada.get("indice")))
+            except (TypeError, ValueError):
+                pass
+        for indice_config, monitor, indice_zero in desejados:
+            if int(indice_config) in ocupados:
+                continue
+            try:
+                entrada = self._lancar_entrada_espelhada(
+                    arquivo, indice_config, monitor, indice_zero,
+                    mestre=False, posicao_inicial=posicao_inicial,
+                    iniciar_pausado=iniciar_pausado)
+            except Exception as e:
+                log.warning("⚠️ Falha ao adicionar mpv espelhado no monitor %s: %s",
+                            indice_config, e)
+                continue
+            self._players_extras.append(entrada)
+
+    def _retarget_video_monitores(self, arquivo: str, pos: float,
+                                  pausado: bool) -> bool:
+        """Reabre o vídeo no novo monitor principal mantendo a posição."""
+        if not arquivo:
+            return False
+        log.info("🎬 Reaplicando vídeo no novo monitor a partir de %.1fs", pos)
+        ok = self._tocar_arquivo(arquivo, posicao_inicial=pos,
+                                 iniciar_pausado=pausado)
+        if ok:
+            self._extras_ultima_sync = 0.0
+        return ok
+
+    def _reconfigurar_video_para_monitores(self, arquivo: str, proj: list[int],
+                                           monitor_anterior, pos: float,
+                                           pausado: bool) -> None:
+        configs = self._config_monitores_espelho()
+        indices_desejados = [int(c[0]) for c in configs]
+        if not indices_desejados:
+            indices_desejados = list(proj)
+        mestre = getattr(self, "_player_mestre_espelho", None)
+        if mestre is not None:
+            try:
+                idx_mestre = int(mestre.get("indice"))
+            except (TypeError, ValueError):
+                idx_mestre = None
+            if len(configs) >= 2:
+                if idx_mestre in indices_desejados:
+                    self._ajustar_extras_espelho(
+                        arquivo, configs, idx_mestre, pos, pausado)
+                    return
+                self._retarget_video_monitores(arquivo, pos, pausado)
+                return
+            if idx_mestre is not None and idx_mestre in indices_desejados:
+                self._encerrar_players_extras()
+                return
+            self._retarget_video_monitores(arquivo, pos, pausado)
+            return
+
+        try:
+            idx_atual = (int(monitor_anterior)
+                         if monitor_anterior is not None else None)
+        except (TypeError, ValueError):
+            idx_atual = None
+        if len(configs) >= 2:
+            if idx_atual is not None and idx_atual in indices_desejados:
+                self._ajustar_extras_espelho(
+                    arquivo, configs, idx_atual, pos, pausado)
+                return
+            self._retarget_video_monitores(arquivo, pos, pausado)
+            return
+        if idx_atual is not None and idx_atual in indices_desejados:
+            self._encerrar_players_extras()
+            return
+        self._retarget_video_monitores(arquivo, pos, pausado)
+
+    def reconfigurar_monitores(self, proj_lista: list[int]) -> None:
+        """Aplica nova lista de monitores de projeção SEM parar a mídia.
+
+        Atualiza o telão e o player para os novos monitores. Música/áudio
+        continua sem interrupção; no vídeo o espelhamento ganha/perde extras
+        conforme os monitores escolhidos e, se o monitor principal mudar, o
+        vídeo é reaberto na mesma posição (pausado se estava pausado).
+        """
+        proj: list[int] = []
+        for bruto in proj_lista or []:
+            try:
+                indice = int(bruto)
+            except (TypeError, ValueError):
+                continue
+            if indice > 0 and indice not in proj:
+                proj.append(indice)
+        if not proj:
+            return
+        tocando = bool(getattr(self, "is_playing", False)
+                       or getattr(self, "is_paused", False))
+        arquivo = self._arquivo_atual_reproducao() if tocando else ""
+        video = bool(tocando and arquivo and (
+            _eh_url(arquivo) or self._eh_arquivo_de_video(arquivo)))
+        posicao = self.obter_tempo_decorrido() if tocando else 0.0
+        pausado = bool(getattr(self, "is_paused", False))
+        monitor_anterior = getattr(self, "monitor_index", None)
+
+        self.projection_monitors = list(proj)
+        self.monitor_index = proj[0]
+
+        telao_antigo = getattr(self, "telao", None)
+        if telao_antigo is not None:
+            try:
+                telao_antigo.fechar()
+            except Exception:
+                pass
+        self.telao = None
+        novo_telao = self._garantir_telao()
+        if tocando and novo_telao is not None:
+            try:
+                novo_telao.preparar_video()
+            except Exception:
+                pass
+
+        if video:
+            try:
+                self._reconfigurar_video_para_monitores(
+                    arquivo, proj, monitor_anterior, posicao, pausado)
+            except Exception as e:
+                log.exception(
+                    "⚠️ Falha ao reconfigurar o vídeo em execução: %s", e)
+        elif tocando:
+            try:
+                self._encerrar_players_extras()
+            except Exception:
+                pass
 
     def _definir_pausa_espelhada(self, pausado: bool) -> bool:
         resultado = False
@@ -1006,13 +1203,19 @@ class MediaPlayer:
             pass
         return None
 
-    def _tocar_arquivo(self, arquivo: str) -> bool:
+    def _tocar_arquivo(self, arquivo: str,
+                       posicao_inicial: float = 0.0,
+                       iniciar_pausado: bool = False) -> bool:
         """Inicia a reprodução de um arquivo no player externo (sem sleep).
 
         Aceita também uma URL (http/https, ex.: YouTube): nesse caso a
         transmissão vai pelo mpv + yt-dlp, então os requisitos são checados
-        antes de encerrar a reprodução atual.
+        antes de encerrar a reprodução atual. ``posicao_inicial`` e
+        ``iniciar_pausado`` permitem reabrir o vídeo na mesma posição ao
+        aplicar uma nova configuração de monitores.
         """
+        _pos = max(0.0, float(posicao_inicial or 0.0))
+        _pausado = bool(iniciar_pausado)
         _url = _eh_url(arquivo)
         if _url:
             _falta = self._checar_requisitos_url()
@@ -1036,8 +1239,8 @@ class MediaPlayer:
         log.info(f"🎵 Tocando: {os.path.basename(arquivo)}")
         self.telao = self._garantir_telao()
         self.telao.preparar_video()
-        self.tempo_acumulado = 0.0
-        self.tempo_inicio = time.time()
+        self.tempo_acumulado = _pos
+        self.tempo_inicio = None if _pausado else time.time()
         self.duracao_total = self._obter_duracao_arquivo(arquivo)
 
         mx, my, mw, mh = self._get_monitor_geometry()
@@ -1050,13 +1253,17 @@ class MediaPlayer:
 
         try:
             if self._deve_espelhar_video(arquivo):
-                if self._iniciar_reproducao_espelhada(arquivo, mx, my, mw, mh):
+                if self._iniciar_reproducao_espelhada(
+                        arquivo, mx, my, mw, mh,
+                        posicao_inicial=_pos, iniciar_pausado=_pausado):
                     return True
                 log.warning("⚠️ Não foi possível iniciar o vídeo espelhado; "
                             "usando um único player.")
                 self._lancamento_desanexado = False
                 self._pipe_mpv = ""
-            cmd = self._montar_comando_player(arquivo, mx, my, mw, mh)
+            cmd = self._montar_comando_player(
+                arquivo, mx, my, mw, mh,
+                posicao_inicial=_pos, iniciar_pausado=_pausado)
 
             log.info(f"🎬 Executando: {' '.join(cmd)}")
             creationflags = 0
@@ -1073,10 +1280,12 @@ class MediaPlayer:
                 self._player_pid = proc.pid
 
             self.is_playing = True
-            self.is_paused = False
+            self.is_paused = _pausado
+            self._killed_intentionally = False
             if _eh_windows():
                 self._preparar_controle_windows(proc.pid, arquivo, mx, my, mw, mh)
-            self._iniciar_fade_entrada()
+            if not _pausado:
+                self._iniciar_fade_entrada()
             return True
         except Exception as e:
             log.exception(f"❌ Erro ao iniciar player: {e}")
@@ -1238,7 +1447,8 @@ class MediaPlayer:
                 "pacotes para o YouTube voltar a funcionar.")
 
     def _montar_comando_player(
-        self, arquivo: str, mx: int, my: int, mw: int, mh: int
+        self, arquivo: str, mx: int, my: int, mw: int, mh: int,
+        posicao_inicial: float = 0.0, iniciar_pausado: bool = False
     ) -> list[str]:
         """Monta o comando do player conforme o tipo configurado.
 
@@ -1260,10 +1470,15 @@ class MediaPlayer:
           `posicionar_janela_player`.
         """
         player = self.player_cmd
+        _pos = max(0.0, float(posicao_inicial or 0.0))
+        _pausado = bool(iniciar_pausado)
 
         # URL (ex.: item YouTube da Ordem de Serviço): caminho dedicado.
         # Os requisitos (mpv/yt-dlp) já foram checados em _tocar_arquivo.
         if _eh_url(arquivo):
+            if _pos > 0 or _pausado:
+                return self._montar_comando_url(
+                    arquivo, mx, my, mw, mh, _pos, _pausado)
             return self._montar_comando_url(arquivo, mx, my, mw, mh)
 
         # Verifica se o player configurado existe no sistema
@@ -1294,14 +1509,26 @@ class MediaPlayer:
         self._player_em_uso = player
 
         if player == "smplayer":
+            opts: list[str] = []
+            if _pos > 0:
+                opts += ['-start', str(int(_pos))]
+            if _pausado:
+                opts += ['-actions', 'pause']
             if _eh_windows():
                 exe = localizar_executavel("smplayer") or "smplayer"
-                return [exe, '-close-at-end', '--no-embedded-video', arquivo]
+                return [exe, '-close-at-end', '--no-embedded-video',
+                        *opts, arquivo]
             return [
                 'smplayer', '-close-at-end', '-fullscreen',
+                *opts,
                 arquivo,
             ]
         elif player == "vlc":
+            opts = []
+            if _pos > 0:
+                opts.append(f'--start-time={_pos:.3f}')
+            if _pausado:
+                opts.append('--start-paused')
             if _eh_windows():
                 exe = localizar_executavel("vlc") or "vlc"
                 # Fullscreen pedido AO VLC, e não via SetWindowPos.
@@ -1317,6 +1544,7 @@ class MediaPlayer:
                     exe, '--quiet', '--no-osd', '--no-video-title-show',
                     '--play-and-exit', '--fullscreen',
                     f'--qt-fullscreen-screennumber={self._indice_screennumber()}',
+                    *opts,
                     arquivo,
                 ]
             return [
@@ -1325,9 +1553,15 @@ class MediaPlayer:
                 '--no-embedded-video',
                 f'--video-x={mx}', f'--video-y={my}',
                 f'--width={mw}', f'--height={mh}',
+                *opts,
                 arquivo,
             ]
         elif player == "mpv":
+            opts = []
+            if _pos > 0:
+                opts.append(f'--start={_pos:.3f}')
+            if _pausado:
+                opts.append('--pause')
             if _eh_windows():
                 exe = localizar_executavel("mpv") or "mpv"
                 self._contador_pipe += 1
@@ -1338,6 +1572,7 @@ class MediaPlayer:
                     f'--input-ipc-server={self._pipe_mpv}',
                     '--keep-open=no',
                     f'--geometry={mw}x{mh}+{mx}+{my}',
+                    *opts,
                     '--',
                     arquivo,
                 ]
@@ -1352,6 +1587,7 @@ class MediaPlayer:
                 *_opcoes_telao_mpv(self._monitor_alvo().name,
                                    self._indice_screennumber()),
                 '--really-quiet', '--no-terminal',
+                *opts,
                 '--',
                 arquivo,
             ]
@@ -1366,7 +1602,9 @@ class MediaPlayer:
             return ['xdg-open', arquivo]
 
     def _montar_comando_url(self, url: str, mx: int, my: int,
-                            mw: int, mh: int) -> list[str]:
+                            mw: int, mh: int,
+                            posicao_inicial: float = 0.0,
+                            iniciar_pausado: bool = False) -> list[str]:
         """Comando do mpv para uma URL de vídeo (ex.: YouTube).
 
         O mpv resolve a URL pelo yt-dlp (já verificado por _tocar_arquivo),
@@ -1377,6 +1615,12 @@ class MediaPlayer:
         índice 1 nem o foco do compositor.
         """
         self._player_em_uso = "mpv"
+        _pos = max(0.0, float(posicao_inicial or 0.0))
+        opts = []
+        if _pos > 0:
+            opts.append(f'--start={_pos:.3f}')
+        if iniciar_pausado:
+            opts.append('--pause')
         if _eh_windows():
             exe = localizar_executavel("mpv") or "mpv"
             self._contador_pipe += 1
@@ -1387,6 +1631,7 @@ class MediaPlayer:
                 f'--input-ipc-server={self._pipe_mpv}',
                 '--keep-open=no',
                 f'--geometry={mw}x{mh}+{mx}+{my}',
+                *opts,
                 *_MPV_YTDL_OPCOES,
                 url,
             ]
@@ -1397,6 +1642,7 @@ class MediaPlayer:
             *_opcoes_telao_mpv(self._monitor_alvo().name,
                                self._indice_screennumber()),
             '--really-quiet', '--no-terminal',
+            *opts,
             *_MPV_YTDL_OPCOES,
             url,
         ]

@@ -504,7 +504,13 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                     self._temperatura_oculta_telao)
                 novo_telao.definir_marca_dagua_demo(
                     self._modo_demonstracao)
-                novo_telao._exibir_hora_inicial()
+                if (getattr(self.player, "is_playing", False)
+                        or getattr(self.player, "is_paused", False)):
+                    # Recriação durante música/vídeo: mantém o telão oculto
+                    # para o relógio não aparecer por cima do player.
+                    novo_telao.preparar_video()
+                else:
+                    novo_telao._exibir_hora_inicial()
                 self._registrar_foco_apresentacao_telao(novo_telao)
             except Exception as _e_reap:
                 log.exception(f"⚠️ Erro ao reaplicar config no telão recriado: "
@@ -1267,40 +1273,41 @@ class AppInterface(NavegacaoSlidesMixin, TemaPainelMixin, ControleRemotoMixin, E
                                        proj_lista: list[int]) -> None:
         """Aplica IMEDIATAMENTE os monitores escolhidos (sem reiniciar).
 
-        Move a janela do operador para o monitor escolhido, recria o(s)
-        telão(ões) nos monitores de projeção e reaplica aparência/relógio. Se
-        houver vídeo tocando, ele é parado antes (o player externo fica preso
-        ao monitor da execução; recriar o telão durante o vídeo causaria
-        sobreposição).
+        Move a janela do operador para o monitor escolhido, atualiza e recria
+        o(s) telão(ões) nos monitores de projeção e reaplica aparência/relógio.
+        Se houver música/vídeo em execução, a reprodução É PRESERVADA: o
+        espelhamento de vídeo é ajustado aos novos monitores e, se for
+        preciso trocar o monitor principal, o vídeo é reaberto na mesma
+        posição (sem encerrar a mídia).
         """
         if not proj_lista:
             return
         proj_lista = [int(i) for i in proj_lista]
-        try:
-            if getattr(self.player, "is_playing", False):
-                self.player.parar_agora()
-        except Exception:
-            pass
         self.monitores_projecao = list(proj_lista)
         self.monitor_index = proj_lista[0]
-        try:
-            self.player.projection_monitors = list(proj_lista)
-            self.player.monitor_index = proj_lista[0]
-        except Exception:
-            pass
-        # Recria o(s) telão(ões) nos novos monitores. _garantir_telao dispara
-        # o callback de recriação, que reaplica aparência/relógio/fundo.
-        telao = getattr(self.player, "telao", None)
-        if telao is not None:
+        reconfigurar = getattr(self.player, "reconfigurar_monitores", None)
+        if callable(reconfigurar):
             try:
-                telao.fechar()
+                reconfigurar(proj_lista)
+            except Exception:
+                log.exception("Falha ao reconfigurar os monitores do player.")
+        else:
+            try:
+                self.player.projection_monitors = list(proj_lista)
+                self.player.monitor_index = proj_lista[0]
             except Exception:
                 pass
-        try:
-            self.player.telao = None
-            self.player._garantir_telao()  # type: ignore[attr-defined]
-        except Exception:
-            log.exception("Falha ao recriar o telão ao aplicar monitores.")
+            telao = getattr(self.player, "telao", None)
+            if telao is not None:
+                try:
+                    telao.fechar()
+                except Exception:
+                    pass
+            try:
+                self.player.telao = None
+                self.player._garantir_telao()  # type: ignore[attr-defined]
+            except Exception:
+                log.exception("Falha ao recriar o telão ao aplicar monitores.")
         self._mover_janela_operador(op)
 
     def _mover_janela_operador(self, indice: int) -> None:
