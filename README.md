@@ -607,6 +607,26 @@ No Windows esta pasta é `%USERPROFILE%\.navepro`.
 
 ## 📜 Histórico recente
 
+### 2.5.2
+
+- **Relógio analógico opcional**: a aba **Relógio** de **Configurar Relógio**
+  ganhou o estilo **Digital** (padrão) e **Analógico**, aplicado imediatamente
+  ao salvar e preservado no `config.json` e no controle remoto.
+- **Mostrador analógico completo**: relógio com marcações, números, ponteiros
+  de hora/minuto e centro; ocupa os 3/4 esquerdos da tela (incluindo a faixa
+  central) e fica centralizado no meio da área, maior e mais próximo do
+  termômetro. A coluna direita (1/4) recebe um termômetro analógico com escala
+  de -10 °C a 50 °C, mercúrio, leitura numérica em **Digital-7** e mensagens
+  de erro em fonte de texto legível.
+- **Controles aplicados ao modo analógico**: **Tamanho do relógio**, **Tamanho
+  da temperatura** e **Espaçamento (hora ↔ temperatura)** redimensionam e
+  espaçam os elementos analógicos mantendo-os centralizados nas colunas.
+- **Cores e visibilidade**: as cores do relógio/temperatura, o fundo opaco ou
+  com imagem e a ocultação global ou individual por monitor continuam valendo
+  no modo analógico, sem interferir em projeções e medidores.
+- **Pacotes**: as novidades estão disponíveis também no AppImage, no `.exe` e
+  no Flatpak.
+
 ### 2.5.1
 
 - **Desempenho — sincronia de mídia sem travar a interface**: a consulta

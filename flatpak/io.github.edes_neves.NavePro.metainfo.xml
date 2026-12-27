@@ -37,6 +37,18 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.5.2" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Relógio analógico opcional na configuração do relógio (Digital ou Analógico), preservado no config.json e no controle remoto</li>
+          <li>Relógio analógico nos 3/4 esquerdos da tela, centralizado e maior, com mostrador completo, próximo ao termômetro analógico da coluna direita (1/4)</li>
+          <li>Termômetro analógico com escala de -10 °C a 50 °C, mercúrio, leitura em Digital-7 e mensagens de erro em fonte de texto legível</li>
+          <li>Tamanho do relógio, tamanho da temperatura e espaçamento aplicados ao modo analógico, mantendo os elementos centralizados nas colunas</li>
+          <li>Cores, fundo e ocultação global ou individual por monitor funcionando também no modo analógico</li>
+          <li>Mesmas novidades no AppImage, no .exe e no Flatpak</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.1" date="2026-12-21">
       <description>
         <ul>
