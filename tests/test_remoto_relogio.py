@@ -148,6 +148,8 @@ checar("estado devolve a temperatura válida", j["temperatura"] == "25°C")
 checar("estado devolve config padrão",
        j["config"]["cor_hora"] == "#F5BE08"
        and j["config"]["fator_hora"] == 1.0)
+checar("estado devolve modo_relogio padrão digital",
+       j["config"]["modo_relogio"] == "digital")
 fake.player.telao._em_slides = True
 checar("estado identifica slides",
        fake._remoto_relogio_estado()["modo"] == "slides")
@@ -178,8 +180,17 @@ checar("campos extras do medidor sobrevivem",
        fake.salvo.get("titulo") == "Aviso da contagem")
 checar("config salva chega ao telão",
        fake.player.telao._relogio_cfg["cor_hora"] == "#ff0000")
+fake = _ligar(FakeApp())
+j = fake._remoto_relogio_configurar({"modo_relogio": "analogico"})
+checar("configurar aceita modo analógico",
+       j["ok"] and fake.salvo["modo_relogio"] == "analogico")
 
 # ── 4. Configurar: entradas inválidas não salvam ────────────────────
+fake = _ligar(FakeApp())
+fake.salvo = "intocado"
+j = fake._remoto_relogio_configurar({"modo_relogio": "inválido"})
+checar("modo inválido devolve erro", not j["ok"] and "Modo" in j["erro"])
+checar("modo inválido não salva", fake.salvo == "intocado")
 fake = _ligar(FakeApp())
 fake.salvo = "intocado"
 j = fake._remoto_relogio_configurar({"cor_hora": "vermelho"})

@@ -808,6 +808,7 @@ class ControleRemotoMixin:
             "espacamento": 1.0,
             "fundo_opaco": False,
             "fundo_imagem": "",
+            "modo_relogio": "digital",
         }
     @staticmethod
     def _cor_hex_valida(cor: object) -> bool:
@@ -971,6 +972,12 @@ class ControleRemotoMixin:
             base[chave] = max(minimo, min(maximo, valor))
         if "fundo_opaco" in dados:
             base["fundo_opaco"] = self._bool_remoto(dados.get("fundo_opaco"))
+        if "modo_relogio" in dados:
+            modo = str(dados.get("modo_relogio") or "").strip().lower()
+            if modo not in ("digital", "analogico"):
+                return {"ok": False,
+                        "erro": f"Modo inválido para modo_relogio: {modo}"}
+            base["modo_relogio"] = modo
         self.salvar_config_relogio(base)
         return self._remoto_relogio_estado()
     def _remoto_relogio_projetar(self) -> dict:

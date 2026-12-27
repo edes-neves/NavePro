@@ -65,6 +65,11 @@ class ConfigRelogioMixin:
         cfg_atual.setdefault("espacamento", 1.0)
         cfg_atual.setdefault("fundo_opaco", False)
         cfg_atual.setdefault("fundo_imagem", "")
+        _modo_relogio_atual = str(
+            cfg_atual.get("modo_relogio") or "digital").strip().lower()
+        cfg_atual["modo_relogio"] = (
+            "analogico" if _modo_relogio_atual.startswith("analog")
+            else "digital")
 
         cfg_crono = dict(self.config_data.get("cronometro", {}))
         cfg_crono.setdefault("cor_hora", "#F5BE08")
@@ -176,6 +181,8 @@ class ConfigRelogioMixin:
         tab_relogio = tk.Frame(notebook, bg='#0d1117')
         notebook.add(tab_relogio, text="🕐 Relógio")
 
+        tab_relogio.var_modo_relogio = tk.StringVar(
+            value=str(cfg_atual["modo_relogio"]))
         tab_relogio.var_cor_hora = tk.StringVar(value=str(cfg_atual["cor_hora"]))
         tab_relogio.var_cor_temp = tk.StringVar(value=str(cfg_atual["cor_temp"]))
         tab_relogio.var_cor_fundo = tk.StringVar(value=str(cfg_atual["cor_fundo"]))
@@ -183,6 +190,20 @@ class ConfigRelogioMixin:
         tab_relogio.var_fator_temp = tk.DoubleVar(value=float(cfg_atual["fator_temp"]))
         tab_relogio.var_espacamento = tk.DoubleVar(value=float(cfg_atual["espacamento"]))
         tab_relogio.var_fundo_opaco = tk.BooleanVar(value=bool(cfg_atual["fundo_opaco"]))
+
+        tk.Label(tab_relogio, text="Estilo do relógio:",
+                 font=("Arial", 11, "bold"), fg='#f0c040', bg='#0d1117',
+                 anchor='w').pack(fill='x')
+        frame_modo_relogio = tk.Frame(tab_relogio, bg='#0d1117')
+        frame_modo_relogio.pack(fill='x', pady=(0, 8))
+        for nome, valor in (("Digital", "digital"),
+                            ("Analógico", "analogico")):
+            tk.Radiobutton(
+                frame_modo_relogio, text=nome, value=valor,
+                variable=tab_relogio.var_modo_relogio,
+                bg='#0d1117', fg='#c9d1d9', selectcolor='#0d1117',
+                activebackground='#0d1117', activeforeground='#f0c040',
+                font=("Arial", 11, "bold")).pack(side='left', padx=4)
 
         _linha_cores(tab_relogio, "Cor do relógio:", tab_relogio.var_cor_hora)
         _linha_cores(tab_relogio, "Cor da temperatura:", tab_relogio.var_cor_temp)
@@ -243,6 +264,7 @@ class ConfigRelogioMixin:
                 "espacamento": float(tab_relogio.var_espacamento.get()),
                 "fundo_opaco": bool(tab_relogio.var_fundo_opaco.get()),
                 "fundo_imagem": var_fundo_imagem.get().strip(),
+                "modo_relogio": tab_relogio.var_modo_relogio.get(),
             }
             # Preserva o nome/frase da contagem regressiva e demais campos do
             # medidor: o dict gravado por este botão não os contém, e sem isso

@@ -9,6 +9,7 @@ import ctypes.util
 import datetime
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -340,6 +341,7 @@ class TelaoWindow:
             "espacamento": 1.0,
             "fundo_opaco": False,
             "fundo_imagem": "",
+            "modo_relogio": "digital",
         }
         self._fundo_relogio_item = None
         self._fundo_relogio_to_tk = None
@@ -389,6 +391,24 @@ class TelaoWindow:
             fill=self._relogio_cfg["cor_temp"], anchor="center",
             font=self._font_temp
         )
+        # Itens do relógio/termômetro analógico (criados sob demanda no modo
+        # analógico; ficam ocultos no modo digital e durante projeções).
+        self._analog_relogio_itens: list = []
+        self._analog_temp_estrutura_itens: list = []
+        self._analog_temp_label_item = None
+        self._analog_temp_msg_item = None
+        self._analog_hora_item = None
+        self._analog_minuto_item = None
+        self._analog_termometro_item = None
+        self._analog_bulbo_item = None
+        self._analog_centro = (0, 0)
+        self._analog_raio = 0
+        self._analog_nivel_topo = 0
+        self._analog_nivel_base = 0
+        self._analog_temp_x = 0
+        self._analog_geom = None
+        self._analog_assinatura = None
+        self._modo_relogio_exibido: str | None = None
         # Referência bíblica (livro cap:vers.) — canto inferior direito
         self.ref_text = self.canvas.create_text(
             0, 0, text="", fill="#A0A0A0", anchor="se", state="hidden",
@@ -589,6 +609,15 @@ class TelaoWindow:
                 self.temp_text,
                 font=self._fonte_temp_para_texto(
                     getattr(self, '_current_temp', '') or ''))
+            modo_fn = getattr(self, "_modo_relogio", None)
+            if (callable(modo_fn) and modo_fn() == "analogico"
+                    and getattr(self, "mostrando_relogio", False)):
+                atualizar = getattr(self, "_atualizar_relogio_analogico", None)
+                if callable(atualizar):
+                    atualizar(
+                        getattr(self, "_current_text", "") or "",
+                        getattr(self, "_current_temp", "") or "",
+                        largura=w, altura=h)
     def _reafirmar_geometria(self, event: object = None) -> None:
         """Mantém o telão cobrindo o monitor apenas no modo tela cheia.
         No modo janela não força nada: deixa o usuário minimizar, maximizar,
@@ -720,6 +749,403 @@ class TelaoWindow:
         self._font_temp_exib = fonte
         self._font_temp_exib_texto = temperatura
         return fonte
+
+    def _modo_relogio(self) -> str:
+        """Modo de exibição do relógio: 'digital' (padrão) ou 'analogico'."""
+        cfg = getattr(self, "_relogio_cfg", None) or {}
+        modo = str(cfg.get("modo_relogio", "digital") or "digital")
+        modo = modo.strip().lower()
+        return "analogico" if modo.startswith("analog") else "digital"
+
+    def _itens_relogio_analogico(self) -> list:
+        """Todos os IDs de canvas do relógio/termômetro analógico."""
+        itens = []
+        for nome in ("_analog_relogio_itens",
+                     "_analog_temp_estrutura_itens"):
+            for item in getattr(self, nome, []) or []:
+                if item is not None:
+                    itens.append(item)
+        for nome in ("_analog_temp_label_item", "_analog_temp_msg_item"):
+            item = getattr(self, nome, None)
+            if item is not None:
+                itens.append(item)
+        return itens
+
+    def _itens_temperatura_analogica(self) -> list:
+        itens = list(getattr(self, "_analog_temp_estrutura_itens", []) or [])
+        for nome in ("_analog_temp_label_item", "_analog_temp_msg_item"):
+            item = getattr(self, nome, None)
+            if item is not None:
+                itens.append(item)
+        return itens
+
+    def _ocultar_relogio_analogico(self) -> None:
+        """Esconde todos os itens do modo analógico (clock/termômetro)."""
+        itens = self._itens_relogio_analogico()
+        if not itens:
+            return
+        try:
+            for item in itens:
+                self.canvas.itemconfig(item, state="hidden")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _ocultar_temperatura_analogica(self) -> None:
+        """Esconde somente a coluna da temperatura no modo analógico."""
+        itens = self._itens_temperatura_analogica()
+        if not itens:
+            return
+        try:
+            for item in itens:
+                self.canvas.itemconfig(item, state="hidden")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _invalidar_relogio_analogico(self) -> None:
+        """Remove os itens analógicos para recriá-los com nova geometria/cor."""
+        itens = self._itens_relogio_analogico()
+        if itens:
+            try:
+                for item in itens:
+                    self.canvas.delete(item)
+            except (tk.TclError, AttributeError):
+                pass
+        self._analog_relogio_itens = []
+        self._analog_temp_estrutura_itens = []
+        self._analog_temp_label_item = None
+        self._analog_temp_msg_item = None
+        self._analog_hora_item = None
+        self._analog_minuto_item = None
+        self._analog_termometro_item = None
+        self._analog_bulbo_item = None
+        self._analog_geom = None
+        self._analog_assinatura = None
+        self._modo_relogio_exibido = None
+
+    def _criar_itens_relogio_analogico(self, largura: int, altura: int) -> None:
+        """Cria o relógio analógico (3/4 esquerdos) e o termômetro (1/4 direito).
+
+        A faixa central antes vazia fica junto com a coluna do relógio, que é
+        centralizado no meio dela (3/8 da largura). O termômetro permanece na
+        coluna direita (1/4). Ambos ficam centralizados horizontal e
+        verticalmente nas suas colunas; os fatores de tamanho e o espaçamento
+        também são aplicados ao modo analógico, sem deslocar os centros.
+        """
+        self._invalidar_relogio_analogico()
+        cfg = getattr(self, "_relogio_cfg", None) or {}
+        cor_hora = str(cfg.get("cor_hora") or "#F5BE08")
+        cor_temp = str(cfg.get("cor_temp") or "#F5BE08")
+        familia = "Arial"
+        try:
+            familia = self._familia_texto_relogio() or familia
+        except Exception:
+            pass
+        w = max(100, int(largura))
+        h = max(100, int(altura))
+        tags = ("relogio_analogico",)
+
+        def _num(chave: str, padrao: float, minimo: float,
+                 maximo: float) -> float:
+            try:
+                valor = float(cfg.get(chave, padrao))
+            except (TypeError, ValueError):
+                valor = padrao
+            if not math.isfinite(valor):
+                valor = padrao
+            return max(minimo, min(maximo, valor))
+
+        fator_hora = _num("fator_hora", 1.0, 0.3, 2.0)
+        fator_temp = _num("fator_temp", 1.0, 0.3, 2.0)
+        espacamento = _num("espacamento", 1.0, 0.0, 3.0)
+
+        # ── Relógio analógico: 3/4 esquerdos (coluna + faixa central) ──
+        # Centro exato da coluna ampliada ((3/4) / 2) e da altura da tela.
+        cx, cy = int(round(w * 3.0 / 8.0)), int(round(h / 2.0))
+        r_fit = min(w * 3.0 / 8.0, h / 2.0)
+        r_base = min(w * 3.0 / 4.0, float(h)) * 0.39
+        r = int(round(r_base * fator_hora))
+        r = max(12, min(max(12, int(r_fit * 0.95)), r))
+        esp = max(2, int(r * 0.018))
+        itens_relogio = [
+            self.canvas.create_oval(
+                cx - r, cy - r, cx + r, cy + r, outline=cor_hora,
+                width=esp, tags=tags),
+        ]
+        for i in range(60):
+            ang = math.radians(i * 6.0)
+            sen, cos = math.sin(ang), math.cos(ang)
+            if i % 5 == 0:
+                r_ini = r * 0.84
+                larg = max(2, int(r * 0.022))
+            else:
+                r_ini = r * 0.92
+                larg = max(1, int(r * 0.008))
+            r_fim = r * 0.985
+            itens_relogio.append(self.canvas.create_line(
+                cx + r_ini * sen, cy - r_ini * cos,
+                cx + r_fim * sen, cy - r_fim * cos,
+                fill=cor_hora, width=larg, tags=tags))
+        tam_num = max(10, int(r * 0.15))
+        for i in range(1, 13):
+            ang = math.radians(i * 30.0)
+            x = cx + r * 0.70 * math.sin(ang)
+            y = cy - r * 0.70 * math.cos(ang)
+            itens_relogio.append(self.canvas.create_text(
+                x, y, text=str(i), fill=cor_hora,
+                font=(familia, tam_num, "bold"), anchor="center",
+                tags=tags))
+        larg_h = max(4, int(r * 0.055))
+        larg_m = max(3, int(r * 0.035))
+        self._analog_hora_item = self.canvas.create_line(
+            cx, cy, cx, cy - r * 0.48, fill=cor_hora, width=larg_h,
+            capstyle="round", tags=tags)
+        self._analog_minuto_item = self.canvas.create_line(
+            cx, cy, cx, cy - r * 0.72, fill=cor_hora, width=larg_m,
+            capstyle="round", tags=tags)
+        itens_relogio.extend((self._analog_hora_item,
+                              self._analog_minuto_item))
+        cap = max(3, int(r * 0.042))
+        itens_relogio.append(self.canvas.create_oval(
+            cx - cap, cy - cap, cx + cap, cy + cap, fill=cor_hora,
+            outline=cor_hora, tags=tags))
+        self._analog_relogio_itens = itens_relogio
+        self._analog_centro = (cx, cy)
+        self._analog_raio = r
+
+        # ── Termômetro analógico: coluna direita (1/4 da tela) ──
+        col_w = w / 4.0
+        tx = int(round(w * 7.0 / 8.0))
+        cy_temp = cy
+        base_tw = max(18.0, min(col_w, float(h)) * 0.085)
+        base_tick = max(9, int(base_tw * 0.34))
+        base_leitura = max(14, min(int(h * 0.042), int(col_w * 0.14)))
+        base_msg = max(12, min(int(h * 0.040), int(col_w * 0.12)))
+        max_total_h = max(120.0, h * 0.94)
+        max_total_w = max(60.0, col_w * 0.92)
+        escala = fator_temp
+
+        def _dimensoes(esc: float) -> dict:
+            tw = max(10, int(round(base_tw * esc)))
+            ow = max(2, int(round(tw * 0.12)))
+            br = max(12, int(round(tw * 1.55)))
+            tam_tick = max(8, int(round(base_tick * esc)))
+            tam_leitura = max(10, int(round(base_leitura * esc)))
+            tam_msg = max(10, int(round(base_msg * esc)))
+            comp_tick = max(5, int(round(tw * 0.22)))
+            tube_h = max(int(tw * 2.4), int(round(h * 0.62 * esc)))
+            gap_leitura = max(
+                8, int(round(
+                    h * (0.020 + 0.015 * espacamento)
+                    * max(0.5, min(esc, 1.5)))))
+            leitura_h = int(round(tam_leitura * 1.35))
+            total_h = (tw / 2.0 + tube_h + br + gap_leitura + leitura_h)
+            tick_w = max(8, int(round(tam_tick * 2.2)))
+            total_w = tw + ow + comp_tick + 4 + tick_w
+            return {
+                "tw": tw, "ow": ow, "br": br, "tam_tick": tam_tick,
+                "tam_leitura": tam_leitura, "tam_msg": tam_msg,
+                "comp_tick": comp_tick, "tube_h": tube_h,
+                "gap_leitura": gap_leitura, "leitura_h": leitura_h,
+                "total_h": total_h, "total_w": total_w,
+            }
+
+        dims = _dimensoes(escala)
+        for _ in range(4):
+            ajuste = 1.0
+            if dims["total_h"] > max_total_h:
+                ajuste = min(
+                    ajuste, max_total_h / dims["total_h"] * 0.995)
+            if dims["total_w"] > max_total_w:
+                ajuste = min(
+                    ajuste, max_total_w / dims["total_w"] * 0.995)
+            if ajuste >= 0.999:
+                break
+            nova = max(0.05, escala * ajuste)
+            if abs(nova - escala) < 1e-4:
+                break
+            escala = nova
+            dims = _dimensoes(escala)
+
+        tw = dims["tw"]
+        ow = dims["ow"]
+        br = dims["br"]
+        tam_tick = dims["tam_tick"]
+        tam_leitura = dims["tam_leitura"]
+        tam_msg = dims["tam_msg"]
+        comp_tick = dims["comp_tick"]
+        tube_h = dims["tube_h"]
+        gap_leitura = dims["gap_leitura"]
+        leitura_h = dims["leitura_h"]
+        total_h = dims["total_h"]
+
+        # Centraliza o conjunto inteiro (tubo + bulbo + leitura) na coluna.
+        y_topo_cap = cy_temp - total_h / 2.0
+        topo = int(round(y_topo_cap + tw / 2.0))
+        base = int(round(topo + tube_h))
+        y_leitura = int(round(base + br + gap_leitura + leitura_h / 2.0))
+        x_esq, x_dir = tx - tw // 2, tx + tw // 2
+        estrutura = []
+        estrutura.append(self.canvas.create_line(
+            x_esq, topo, x_esq, base, fill=cor_temp, width=ow, tags=tags))
+        estrutura.append(self.canvas.create_line(
+            x_dir, topo, x_dir, base, fill=cor_temp, width=ow, tags=tags))
+        estrutura.append(self.canvas.create_arc(
+            x_esq, topo - tw // 2, x_dir, topo + tw // 2,
+            start=0, extent=180, style="arc", outline=cor_temp,
+            width=ow, tags=tags))
+        self._analog_bulbo_item = self.canvas.create_oval(
+            tx - br, base - br, tx + br, base + br, fill=cor_temp,
+            outline=cor_temp, width=ow, tags=tags)
+        estrutura.append(self._analog_bulbo_item)
+        larg_mercurio = max(4, tw - 2 * ow)
+        self._analog_termometro_item = self.canvas.create_line(
+            tx, base, tx, base, fill=cor_temp, width=larg_mercurio,
+            capstyle="round", tags=tags)
+        estrutura.append(self._analog_termometro_item)
+        for valor in (-10, 0, 10, 20, 30, 40, 50):
+            frac = (valor + 10) / 60.0
+            y = base - frac * (base - topo)
+            estrutura.append(self.canvas.create_line(
+                x_dir, y, x_dir + comp_tick, y, fill=cor_temp,
+                width=max(1, int(ow * 0.7)), tags=tags))
+            estrutura.append(self.canvas.create_text(
+                x_dir + comp_tick + 4, y, text=str(valor), anchor="w",
+                fill=cor_temp, font=(familia, tam_tick, "normal"),
+                tags=tags))
+        self._analog_temp_estrutura_itens = estrutura
+        self._analog_nivel_topo = topo
+        self._analog_nivel_base = base
+        self._analog_temp_x = tx
+        self._analog_temp_label_item = self.canvas.create_text(
+            tx, y_leitura, text="", anchor="center", fill=cor_temp,
+            font=("Digital-7", tam_leitura, "normal"), state="hidden",
+            tags=tags)
+        self._analog_temp_msg_item = self.canvas.create_text(
+            tx, cy_temp, text="", anchor="center", justify="center",
+            width=max(80, int(col_w * 0.78)), fill=cor_temp,
+            font=(familia, tam_msg, "normal"), state="hidden", tags=tags)
+        self._analog_geom = (w, h)
+        self._analog_assinatura = (
+            w, h, round(fator_hora, 4), round(fator_temp, 4),
+            round(espacamento, 4))
+    def _atualizar_ponteiros_relogio_analogico(self, texto: str) -> None:
+        """Posiciona os ponteiros de hora/minuto para o texto HH:MM."""
+        hora_item = getattr(self, "_analog_hora_item", None)
+        minuto_item = getattr(self, "_analog_minuto_item", None)
+        if hora_item is None or minuto_item is None:
+            return
+        cx, cy = getattr(self, "_analog_centro", (0, 0))
+        r = int(getattr(self, "_analog_raio", 0) or 0)
+        m = re.search(r"(\d{1,2})\s*:\s*(\d{2})(?:\s*:\s*(\d{2}))?",
+                      str(texto or ""))
+        if m:
+            hh = int(m.group(1)) % 12
+            mm = min(59, max(0, int(m.group(2))))
+            ss = min(59, max(0, int(m.group(3) or 0)))
+        else:
+            agora = datetime.datetime.now()
+            hh, mm, ss = agora.hour % 12, agora.minute, agora.second
+        ang_h = math.radians((hh + mm / 60.0 + ss / 3600.0) * 30.0)
+        ang_m = math.radians((mm + ss / 60.0) * 6.0)
+        try:
+            self.canvas.coords(
+                hora_item, cx, cy,
+                cx + r * 0.48 * math.sin(ang_h),
+                cy - r * 0.48 * math.cos(ang_h))
+            self.canvas.coords(
+                minuto_item, cx, cy,
+                cx + r * 0.72 * math.sin(ang_m),
+                cy - r * 0.72 * math.cos(ang_m))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _atualizar_temperatura_analogica(self, temperatura: str) -> None:
+        """Atualiza o nível do termômetro ou mostra a mensagem de erro."""
+        estrutura = getattr(self, "_analog_temp_estrutura_itens", None) or []
+        label = getattr(self, "_analog_temp_label_item", None)
+        msg = getattr(self, "_analog_temp_msg_item", None)
+        if not estrutura and label is None:
+            return
+        texto = str(temperatura or "").strip()
+        if not texto:
+            self._ocultar_temperatura_analogica()
+            return
+        valor = None
+        if _TEMPERATURA_NUMERICA.match(texto):
+            m = re.search(r"[-+]?\d+(?:[.,]\d+)?", texto)
+            if m:
+                try:
+                    valor = float(m.group(0).replace(",", "."))
+                except ValueError:
+                    valor = None
+        try:
+            if valor is not None:
+                if msg is not None:
+                    self.canvas.itemconfig(msg, text="", state="hidden")
+                for item in estrutura:
+                    self.canvas.itemconfig(item, state="normal")
+                if label is not None:
+                    self.canvas.itemconfig(label, text=texto, state="normal")
+                mercurio = getattr(self, "_analog_termometro_item", None)
+                if mercurio is not None:
+                    base = float(getattr(self, "_analog_nivel_base", 0) or 0)
+                    topo = float(getattr(self, "_analog_nivel_topo", 0) or 0)
+                    den = max(1.0, base - topo)
+                    nivel = max(0.0, min(1.0, (valor + 10.0) / 60.0))
+                    y = base - nivel * den
+                    tx = getattr(self, "_analog_temp_x", 0)
+                    self.canvas.coords(mercurio, tx, base, tx, y)
+            else:
+                for item in estrutura:
+                    self.canvas.itemconfig(item, state="hidden")
+                if label is not None:
+                    self.canvas.itemconfig(label, text="", state="hidden")
+                if msg is not None:
+                    self.canvas.itemconfig(msg, text=texto, state="normal")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _atualizar_relogio_analogico(self, texto: str, temperatura: str = "",
+                                     largura: int | None = None,
+                                     altura: int | None = None) -> None:
+        """Desenha/atualiza relógio e termômetro analógicos no canvas."""
+        if not self._raiz_viva():
+            return
+        if getattr(self, "_relogio_oculto", False):
+            self._ocultar_relogio_analogico()
+            return
+        w = int(largura or self.canvas.winfo_width() or self._monitor.width)
+        h = int(altura or self.canvas.winfo_height() or self._monitor.height)
+        if w < 100 or h < 100:
+            w, h = self._monitor.width, self._monitor.height
+        cfg = getattr(self, "_relogio_cfg", None) or {}
+
+        def _num(chave: str, padrao: float, minimo: float,
+                 maximo: float) -> float:
+            try:
+                valor = float(cfg.get(chave, padrao))
+            except (TypeError, ValueError):
+                valor = padrao
+            if not math.isfinite(valor):
+                valor = padrao
+            return max(minimo, min(maximo, valor))
+
+        assinatura = (
+            w, h, round(_num("fator_hora", 1.0, 0.3, 2.0), 4),
+            round(_num("fator_temp", 1.0, 0.3, 2.0), 4),
+            round(_num("espacamento", 1.0, 0.0, 3.0), 4))
+        if (getattr(self, "_analog_geom", None) != (w, h)
+                or getattr(self, "_analog_assinatura", None) != assinatura
+                or not getattr(self, "_analog_relogio_itens", None)):
+            self._criar_itens_relogio_analogico(w, h)
+        for item in getattr(self, "_analog_relogio_itens", []) or []:
+            try:
+                self.canvas.itemconfig(item, state="normal")
+            except (tk.TclError, AttributeError):
+                return
+        self._atualizar_ponteiros_relogio_analogico(texto)
+        self._atualizar_temperatura_analogica(temperatura)
+
     def mostrar_relogio(self, texto: str, temperatura: str = "") -> None:
         """Exibe relógio e temperatura no telão (só redesenha se mudou).
 
@@ -762,14 +1188,19 @@ class TelaoWindow:
         if getattr(self, "_temperatura_oculta", False):
             # Só a temperatura foi ocultada: o relógio continua normalmente.
             temperatura = ""
+        modo_fn = getattr(self, "_modo_relogio", None)
+        modo = modo_fn() if callable(modo_fn) else "digital"
+        modo_mudou = getattr(self, "_modo_relogio_exibido", None) != modo
         # Evita chamadas Tk desnecessárias se os valores não mudaram
         texto_mudou = texto != self._current_text
         temp_mudou = temperatura != self._current_temp
-        if not texto_mudou and not temp_mudou and self.mostrando_relogio:
+        if (not texto_mudou and not temp_mudou and not modo_mudou
+                and self.mostrando_relogio):
             return
         self.mostrando_relogio = True
         self._current_text = texto
         self._current_temp = temperatura
+        self._modo_relogio_exibido = modo
         # Só mexe na visibilidade se necessário
         if not self._is_visible:
             self.root.deiconify()
@@ -779,18 +1210,30 @@ class TelaoWindow:
         if self._current_alpha != alpha_base:
             self.root.attributes('-alpha', alpha_base)
             self._current_alpha = alpha_base
+        if modo == "analogico":
+            # No modo analógico os textos digitais ficam reservados para
+            # projeções/medidores; o relógio/termômetro usam formas no canvas.
+            self.canvas.itemconfig(self.overlay_text, text="", state="hidden")
+            self.canvas.itemconfig(self.temp_text, text="", state="hidden")
+            atualizar = getattr(self, "_atualizar_relogio_analogico", None)
+            if callable(atualizar):
+                atualizar(texto, temperatura)
+            return
+        ocultar_analogico = getattr(self, "_ocultar_relogio_analogico", None)
+        if callable(ocultar_analogico):
+            ocultar_analogico()
         # Atualiza apenas o que mudou
-        if texto_mudou:
+        if texto_mudou or modo_mudou:
             self.canvas.itemconfig(self.overlay_text, text=texto, state="normal")
         if temperatura:
-            if temp_mudou:
+            if temp_mudou or modo_mudou:
                 self.canvas.itemconfig(
                     self.temp_text,
                     text=temperatura,
                     font=self._fonte_temp_para_texto(temperatura),
                     state="normal",
                 )
-        elif self._current_temp:
+        elif self._current_temp or modo_mudou:
             self.canvas.itemconfig(self.temp_text, text="", state="hidden")
         # lower() apenas quando necessário (janela pode ter subido)
         # Usamos lower() apenas na primeira vez ou após vídeo
@@ -805,8 +1248,12 @@ class TelaoWindow:
             self.canvas.itemconfig(self.temp_text, text="", state="hidden")
         except tk.TclError:
             return
+        ocultar_analogico = getattr(self, "_ocultar_relogio_analogico", None)
+        if callable(ocultar_analogico):
+            ocultar_analogico()
         self._current_text = ""
         self._current_temp = ""
+        self._modo_relogio_exibido = None
         try:
             self.root.update_idletasks()
         except tk.TclError:
@@ -856,6 +1303,14 @@ class TelaoWindow:
         if not getattr(self, "mostrando_relogio", False):
             return
         if self._temperatura_oculta:
+            modo_fn = getattr(self, "_modo_relogio", None)
+            if callable(modo_fn) and modo_fn() == "analogico":
+                ocultar_temp = getattr(
+                    self, "_ocultar_temperatura_analogica", None)
+                if callable(ocultar_temp):
+                    ocultar_temp()
+                self._current_temp = ""
+                return
             try:
                 self.canvas.itemconfig(
                     self.temp_text, text="", state="hidden")
@@ -1015,6 +1470,9 @@ class TelaoWindow:
         apenas a cor de fundo. Não afeta o modo relógio: ao retornar para o
         relógio, _retornar_ao_relogio limpa o item de imagem de fundo.
         """
+        ocultar_analogico = getattr(self, "_ocultar_relogio_analogico", None)
+        if callable(ocultar_analogico):
+            ocultar_analogico()
         # Durante a projeção, some com a imagem de fundo do relógio para ela
         # não aparecer por trás (cada modo gerencia seu próprio fundo).
         if getattr(self, "_fundo_relogio_item", None) is not None:
@@ -1082,21 +1540,28 @@ class TelaoWindow:
             "espacamento": 1.0,
             "fundo_opaco": False,
             "fundo_imagem": "",
+            "modo_relogio": "digital",
         }
         merged = dict(defaults)
         if isinstance(cfg, dict):
             for k, v in cfg.items():
                 if k in defaults and v not in (None, ""):
                     merged[k] = v
+        modo = str(merged.get("modo_relogio") or "digital").strip().lower()
+        merged["modo_relogio"] = (
+            "analogico" if modo.startswith("analog") else "digital")
         self._relogio_cfg = merged
         # Aplica cores ao canvas
         self._aplicar_cores_relogio()
         # Recalcula layout com novos tamanhos/espacamento
         w = self.canvas.winfo_width() or self._monitor.width
         h = self.canvas.winfo_height() or self._monitor.height
+        if w < 100 or h < 100:
+            w, h = self._monitor.width, self._monitor.height
         if w > 100 and h > 100:
             self._calcular_layout(w, h)
-            if self.mostrando_relogio:
+            if self.mostrando_relogio and not getattr(
+                    self, "_relogio_oculto", False):
                 self.canvas.coords(self.overlay_text, self._cx, self._cy_hora)
                 self.canvas.coords(self.temp_text, self._cx, self._cy_temp)
                 self.canvas.itemconfig(self.overlay_text, font=self._font_hora)
@@ -1104,10 +1569,32 @@ class TelaoWindow:
                 # em fonte de texto, número em Digital-7).
                 self._font_temp_exib = None
                 self._font_temp_exib_texto = None
-                self.canvas.itemconfig(
-                    self.temp_text,
-                    font=self._fonte_temp_para_texto(
-                        getattr(self, '_current_temp', '') or ''))
+                texto_atual = getattr(self, '_current_text', '') or ''
+                temp_atual = getattr(self, '_current_temp', '') or ''
+                if self._modo_relogio() == "analogico":
+                    self.canvas.itemconfig(
+                        self.overlay_text, text="", state="hidden")
+                    self.canvas.itemconfig(
+                        self.temp_text, text="", state="hidden")
+                    self._modo_relogio_exibido = "analogico"
+                    if not texto_atual:
+                        texto_atual = datetime.datetime.now().strftime("%H:%M")
+                    self._atualizar_relogio_analogico(
+                        texto_atual, temp_atual, largura=w, altura=h)
+                else:
+                    self._ocultar_relogio_analogico()
+                    self._modo_relogio_exibido = "digital"
+                    self.canvas.itemconfig(
+                        self.overlay_text, text=texto_atual, state="normal")
+                    self.canvas.itemconfig(
+                        self.temp_text,
+                        font=self._fonte_temp_para_texto(temp_atual))
+                    if temp_atual:
+                        self.canvas.itemconfig(
+                            self.temp_text, text=temp_atual, state="normal")
+                    else:
+                        self.canvas.itemconfig(
+                            self.temp_text, text="", state="hidden")
                 self.root.update_idletasks()
         # Aplica a opacidade configurada ao telão (apenas no modo relógio)
         if self.mostrando_relogio:
@@ -1118,6 +1605,7 @@ class TelaoWindow:
     def _aplicar_cores_relogio(self) -> None:
         """Aplica as cores configuradas do relógio e temperatura ao canvas."""
         cfg = self._relogio_cfg
+        self._invalidar_relogio_analogico()
         cor_hora = cfg.get("cor_hora", "#F5BE08")
         cor_temp = cfg.get("cor_temp", "#F5BE08")
         cor_fundo = cfg.get("cor_fundo", "#000000")
@@ -1566,6 +2054,9 @@ class TelaoWindow:
                 self.canvas.itemconfig(item, text="", state="hidden")
             except tk.TclError:
                 pass
+        ocultar_analogico = getattr(self, "_ocultar_relogio_analogico", None)
+        if callable(ocultar_analogico):
+            ocultar_analogico()
         return True
 
     def _criar_foto_espelho(self, quadro):
@@ -1704,6 +2195,9 @@ class TelaoWindow:
                 self.canvas.itemconfig(item, text="", state="hidden")
             except tk.TclError:
                 pass
+        ocultar_analogico = getattr(self, "_ocultar_relogio_analogico", None)
+        if callable(ocultar_analogico):
+            ocultar_analogico()
         parar = threading.Event()
         self._espelho_tela_parar = parar
         thread = threading.Thread(
@@ -2924,6 +3418,20 @@ class TelaoWindow:
             except tk.TclError:
                 return
         hora = datetime.datetime.now().strftime("%H:%M")
+        modo_fn = getattr(self, "_modo_relogio", None)
+        if callable(modo_fn) and modo_fn() == "analogico":
+            self.canvas.itemconfig(
+                self.overlay_text, text="", state="hidden")
+            self.canvas.itemconfig(
+                self.temp_text, text="", state="hidden")
+            self._current_text = hora
+            self._current_temp = temperatura
+            self._modo_relogio_exibido = "analogico"
+            atualizar = getattr(self, "_atualizar_relogio_analogico", None)
+            if callable(atualizar):
+                atualizar(hora, temperatura)
+            self.root.update_idletasks()
+            return
         self.canvas.itemconfig(self.overlay_text, text=hora, state="normal")
         self._current_text = hora
         if temperatura:
@@ -2971,6 +3479,9 @@ class TelaoWindow:
         if not self._raiz_viva():
             return
         video_ativo = bool(getattr(self, "_video_ativo", False))
+        ocultar_analogico = getattr(self, "_ocultar_relogio_analogico", None)
+        if callable(ocultar_analogico):
+            ocultar_analogico()
         # Cancela retorno automático anterior (re-projeção)
         if getattr(self, "_proj_timer", None) is not None:
             try:
