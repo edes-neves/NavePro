@@ -184,6 +184,8 @@ def _rodar() -> int:
                    not any(c.startswith("--screen") for c in cmd))
             checar("mpv recebe o pipe de IPC",
                    any(c.startswith("--input-ipc-server=") for c in cmd))
+            checar("mpv usa decodificação por hardware",
+                   "--hwdec=auto-safe" in cmd)
             checar("mpv fica sem moldura (--no-border)",
                    "--no-border" in cmd)
             checar("--autofit=no não é usado (faz o mpv sair com erro 1)",

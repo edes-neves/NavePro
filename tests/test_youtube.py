@@ -113,6 +113,8 @@ checar("o comando usa o mpv", os.path.basename(cmd[0]).startswith("mpv"))
 checar("força um cliente do youtube que o yt-dlp resolve",
        any(c.startswith("--ytdl-raw-options=extractor-args=youtube:")
            for c in cmd))
+checar("URL do mpv usa decodificação por hardware",
+       "--hwdec=auto-safe" in cmd)
 if _eh_windows():
     checar("no Windows liga o IPC (pausa/continuar/parar)",
            any(c.startswith("--input-ipc-server=") for c in cmd))
@@ -191,20 +193,24 @@ try:
     mediaplayer_mod._eh_wayland = lambda: True
     mediaplayer_mod._versao_mpv_cacheada = lambda: (0, 37)
     _dec = _opcoes_telao_mpv("HDMI-2", 3)
-    checar("Wayland: mpv vira X11 e escolhe janela + tela cheia pelo nome",
-           _dec == ["--vo=x11", "--screen-name=HDMI-2",
-                    "--fs-screen-name=HDMI-2"])
+    checar("Wayland: mpv usa GPU em X11 e escolhe janela + tela cheia pelo nome",
+           _dec == ["--vo=gpu,x11", "--gpu-context=x11egl",
+                    "--screen-name=HDMI-2", "--fs-screen-name=HDMI-2"])
+    checar("Wayland: VO GPU tem fallback para X11",
+           "--vo=gpu,x11" in _dec)
     checar("Wayland: manda só nomes (índice anularia o nome no mpv)",
            not any(o.startswith(("--screen=", "--fs-screen="))
                    for o in _dec))
     mediaplayer_mod._versao_mpv_cacheada = lambda: (0, 32)
     checar("mpv anterior ao 0.34: cai no índice (não usa opção inexistente)",
            _opcoes_telao_mpv("HDMI-2", 3) == [
-               "--vo=x11", "--screen=3", "--fs-screen=3"])
+               "--vo=gpu,x11", "--gpu-context=x11egl",
+               "--screen=3", "--fs-screen=3"])
     mediaplayer_mod._versao_mpv_cacheada = lambda: (0, 37)
     checar("Wayland sem nome de saída: cai no índice",
            _opcoes_telao_mpv("", 3) == [
-               "--vo=x11", "--screen=3", "--fs-screen=3"])
+               "--vo=gpu,x11", "--gpu-context=x11egl",
+               "--screen=3", "--fs-screen=3"])
     mediaplayer_mod._eh_wayland = lambda: False
     checar("X11: janela e tela cheia pelo índice do telão (sem VO x11)",
            _opcoes_telao_mpv("HDMI-2", 3) == ["--screen=3", "--fs-screen=3"])

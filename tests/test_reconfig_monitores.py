@@ -289,6 +289,7 @@ try:
         posicao_inicial=33.2, iniciar_pausado=True)
     check("player único (mpv) aceita --start e --pause",
           "--start=33.200" in cmd and "--pause" in cmd
+          and "--hwdec=auto-safe" in cmd
           and cmd[-2:] == ["--", "/tmp/video.mp4"], cmd)
 
     # ── 6) Fiação no NavePro ─────────────────────────────────────────

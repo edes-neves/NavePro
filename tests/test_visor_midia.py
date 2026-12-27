@@ -90,6 +90,8 @@ checar("mpv do visor é mudo e sem áudio",
 checar("mpv do visor não captura o teclado",
       "--input-vo-keyboard=no" in cmd)
 checar("mpv do visor tem IPC próprio", "--input-ipc-server=/tmp/np.sock" in cmd)
+checar("mpv do visor usa decodificação por hardware",
+      "--hwdec=auto-safe" in cmd)
 checar("mpv do visor começa na posição atual do telão",
       "--start=12.500" in cmd)
 checar("mpv do visor começa pausado quando o telão está pausado",
@@ -98,7 +100,10 @@ checar("o arquivo é o último argumento", cmd[-1] == "/tmp/video.mp4")
 checar("sem Wayland não força o backend X11", "--vo=x11" not in cmd)
 cmd_wl = _montar("/usr/bin/mpv", 1, "/tmp/np.sock", "/tmp/v.mp4",
                  0, False, True)
-checar("no Wayland força X11 (o --wid exige XWayland)", "--vo=x11" in cmd_wl)
+checar("no Wayland usa GPU em X11 (XWayland) com fallback X11",
+      "--vo=gpu,x11" in cmd_wl and "--gpu-context=x11egl" in cmd_wl)
+checar("mpv do visor no Wayland também usa hardware",
+      "--hwdec=auto-safe" in cmd_wl)
 checar("sem posição não passa --start",
       not any(parte.startswith("--start=") for parte in cmd_wl))
 

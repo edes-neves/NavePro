@@ -115,6 +115,7 @@ def _montar_comando_visor(executavel: str, wid: int, ipc: str,
         "--no-config",
         "--really-quiet",
         "--no-terminal",
+        "--hwdec=auto-safe",
         f"--wid={int(wid)}",
         "--no-border",
         "--no-osc",
@@ -130,8 +131,9 @@ def _montar_comando_visor(executavel: str, wid: int, ipc: str,
     ]
     if wayland:
         # A janela do Tk é X11 (XWayland); o mpv nativo Wayland ignora o
-        # `--wid`, então força o mesmo caminho X11 já usado no telão.
-        cmd.append("--vo=x11")
+        # `--wid`, então força o mesmo caminho X11 já usado no telão, com
+        # GPU e fallback para o VO x11.
+        cmd.extend(["--vo=gpu,x11", "--gpu-context=x11egl"])
     if posicao and posicao > 0:
         cmd.append(f"--start={posicao:.3f}")
     cmd.append("--pause=yes" if pausado else "--pause=no")

@@ -142,12 +142,16 @@ try:
           "--fullscreen" in cmd_m and "--screen=1" in cmd_m
           and "--fs-screen=1" in cmd_m
           and "--input-ipc-server=/tmp/ipc1.sock" in cmd_m
+          and "--hwdec=auto-safe" in cmd_m
           and "--mute=yes" not in cmd_m and "--ao=null" not in cmd_m
+          and "--aid=no" not in cmd_m
           and cmd_m[-2:] == ["--", "/tmp/video.mp4"], cmd_m)
     cmd_e = p._montar_comando_mpv_espelhado(
         "/tmp/video.mp4", MONS[2], 2, "/tmp/ipc2.sock", mudo=True)
-    check("extra do espelho fica mudo e tem IPC individual",
+    check("extra do espelho fica mudo, sem áudio e tem IPC individual",
           "--mute=yes" in cmd_e and "--ao=null" in cmd_e
+          and "--aid=no" in cmd_e
+          and "--hwdec=auto-safe" in cmd_e
           and "--input-ipc-server=/tmp/ipc2.sock" in cmd_e, cmd_e)
     cmd_u = p._montar_comando_mpv_espelhado(
         "https://youtu.be/abc", mon, 1, "/tmp/ipc3.sock", mudo=True)
@@ -184,6 +188,8 @@ try:
     check("mestre e extra usam comandos distintos",
           "--mute=yes" not in mestre["processo"].cmd
           and "--mute=yes" in extra["processo"].cmd
+          and "--aid=no" not in mestre["processo"].cmd
+          and "--aid=no" in extra["processo"].cmd
           and mestre["ipc_caminho"] != extra["ipc_caminho"],
           (mestre["ipc_caminho"], extra["ipc_caminho"]))
     check("estado de reprodução fica ativo",
@@ -200,20 +206,36 @@ try:
     p.obter_tempo_decorrido = lambda: 10.0
 
     ipc_seek = _IpcFake(10.8)
-    p._players_extras = [{"ipc": ipc_seek, "pausado": False}]
+    entrada_seek = {"ipc": ipc_seek, "pausado": False, "velocidade": 0.92}
+    p._players_extras = [entrada_seek]
     p._sincronizar_players_extras()
     check("desvio grande faz seek absoluto e volta à velocidade normal",
           any(c[0][:3] == ["seek", 10.0, "absolute"]
               for c in ipc_seek.cmd)
           and any(c[0] == ["set_property", "speed", 1.0]
-                  for c in ipc_seek.cmd), ipc_seek.cmd)
+                  for c in ipc_seek.cmd)
+          and entrada_seek["velocidade"] == 1.0, ipc_seek.cmd)
+
+    ipc_seek2 = _IpcFake(10.8)
+    p._players_extras = [{"ipc": ipc_seek2, "pausado": False}]
+    p._sincronizar_players_extras()
+    check("seek não reenvia speed 1 quando ele já está em 1",
+          any(c[0][:3] == ["seek", 10.0, "absolute"]
+              for c in ipc_seek2.cmd)
+          and not any(c[0][:2] == ["set_property", "speed"]
+                      for c in ipc_seek2.cmd), ipc_seek2.cmd)
 
     ipc_rapido = _IpcFake(10.2)
-    p._players_extras = [{"ipc": ipc_rapido, "pausado": False}]
+    entrada_rapida = {"ipc": ipc_rapido, "pausado": False}
+    p._players_extras = [entrada_rapida]
     p._sincronizar_players_extras()
     check("extra adiantado recebe speed > 1",
           any(c[0] == ["set_property", "speed", 1.08]
-              for c in ipc_rapido.cmd), ipc_rapido.cmd)
+              for c in ipc_rapido.cmd)
+          and entrada_rapida["velocidade"] == 1.08, ipc_rapido.cmd)
+    p._sincronizar_players_extras()
+    check("speed já aplicada não é reenviada",
+          len(ipc_rapido.cmd) == 1, ipc_rapido.cmd)
 
     ipc_lento = _IpcFake(9.75)
     p._players_extras = [{"ipc": ipc_lento, "pausado": False}]
@@ -223,11 +245,36 @@ try:
               for c in ipc_lento.cmd), ipc_lento.cmd)
 
     ipc_ok = _IpcFake(10.05)
-    p._players_extras = [{"ipc": ipc_ok, "pausado": False}]
+    p._players_extras = [{"ipc": ipc_ok, "pausado": False,
+                          "velocidade": 1.0}]
     p._sincronizar_players_extras()
-    check("desvio pequeno mantém speed 1",
-          any(c[0] == ["set_property", "speed", 1.0]
-              for c in ipc_ok.cmd), ipc_ok.cmd)
+    check("desvio pequeno não reenvia speed 1 quando já está em 1",
+          not any(c[0][:2] == ["set_property", "speed"]
+                  for c in ipc_ok.cmd), ipc_ok.cmd)
+
+    ipc_volta = _IpcFake(10.05)
+    entrada_volta = {"ipc": ipc_volta, "pausado": False,
+                     "velocidade": 1.08}
+    p._players_extras = [entrada_volta]
+    p._sincronizar_players_extras()
+    check("desvio pequeno devolve speed 1 uma vez",
+          [c[0] for c in ipc_volta.cmd
+           if c[0][:2] == ["set_property", "speed"]]
+          == [["set_property", "speed", 1.0]]
+          and entrada_volta["velocidade"] == 1.0, ipc_volta.cmd)
+    p._sincronizar_players_extras()
+    check("sincronia seguinte não repete speed 1",
+          len(ipc_volta.cmd) == 1, ipc_volta.cmd)
+
+    p_sync = _novo_player()
+    p_sync.is_playing = True
+    p_sync._players_extras = [{}]
+    chamadas_sync = []
+    p_sync._sincronizar_espelhamento = (
+        lambda forcar=False: chamadas_sync.append(forcar))
+    p_sync.sincronizar_tempo_dbus()
+    check("status do painel não força sincronia extra no espelho",
+          chamadas_sync == [], chamadas_sync)
 
     ipc_p = _IpcFake(10.0)
     p._players_extras = [{"ipc": ipc_p, "pausado": False}]

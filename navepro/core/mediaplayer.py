@@ -165,10 +165,12 @@ def _opcoes_telao_mpv(nome_monitor: str, indice: int) -> list[str]:
     Em sessão X11 usamos os dois índices (o Xinerama acompanha o xrandr).
 
     Em sessão Wayland o caminho é o MESMO do telão Tk: forçar uma janela
-    X11 (`--vo=x11`, via XWayland), porque o mpv Wayland nativo ignora o
-    índice e obedece ao foco. Lá escolhemos a saída PELO NOME
-    (`--screen-name`/`--fs-screen-name`, mpv >= 0.34), que é estável entre
-    inicializações; o índice pode mudar de ordem.
+    X11 (via XWayland), porque o mpv Wayland nativo ignora o índice e
+    obedece ao foco. Usamos o VO GPU sobre X11 (`--vo=gpu,x11` com
+    `--gpu-context=x11egl`): renderiza na GPU e, se o GPU falhar, cai no VO
+    x11 sozinho. Lá escolhemos a saída PELO NOME (`--screen-name`/
+    `--fs-screen-name`, mpv >= 0.34), que é estável entre inicializações; o
+    índice pode mudar de ordem.
 
     Importante: o mpv IGNORA `--screen-name`/`--fs-screen-name` quando o
     índice correspondente (`--screen`/`--fs-screen`) está setado — no
@@ -179,7 +181,7 @@ def _opcoes_telao_mpv(nome_monitor: str, indice: int) -> list[str]:
     """
     if not _eh_wayland():
         return [f"--screen={indice}", f"--fs-screen={indice}"]
-    opcoes = ["--vo=x11"]
+    opcoes = ["--vo=gpu,x11", "--gpu-context=x11egl"]
     nome = (nome_monitor or "").strip()
     versao = _versao_mpv_cacheada()
     if nome and (versao is None or versao >= (0, 34)):
@@ -556,6 +558,7 @@ class MediaPlayer:
         if _eh_windows():
             cmd = [
                 exe, '--no-border', '--really-quiet', '--no-terminal',
+                '--hwdec=auto-safe',
                 f'--input-ipc-server={ipc_caminho}', '--keep-open=no',
                 f'--geometry={monitor.width}x{monitor.height}+{monitor.x}+{monitor.y}',
             ]
@@ -563,6 +566,7 @@ class MediaPlayer:
             cmd = [
                 exe, '--fullscreen',
                 *_opcoes_telao_mpv(getattr(monitor, "name", ""), indice_zero),
+                '--hwdec=auto-safe',
                 '--really-quiet', '--no-terminal',
                 f'--input-ipc-server={ipc_caminho}', '--keep-open=no',
             ]
@@ -571,7 +575,7 @@ class MediaPlayer:
         if iniciar_pausado:
             cmd.append('--pause')
         if mudo:
-            cmd += ['--mute=yes', '--ao=null']
+            cmd += ['--mute=yes', '--ao=null', '--aid=no']
         if _eh_url(arquivo):
             cmd += list(_MPV_YTDL_OPCOES)
         cmd += ['--', arquivo]
@@ -776,6 +780,7 @@ class MediaPlayer:
             "ativo": True,
             "mestre": mestre,
             "pausado": bool(iniciar_pausado),
+            "velocidade": 1.0,
         }
         if mestre:
             with self._process_lock:
@@ -1029,6 +1034,22 @@ class MediaPlayer:
                 pass
         return resultado
 
+    def _definir_velocidade_extra(self, entrada: dict, ipc,
+                                  velocidade: float) -> None:
+        alvo = float(velocidade)
+        try:
+            if abs(float(entrada.get("velocidade", 1.0)) - alvo) < 0.005:
+                return
+        except (TypeError, ValueError):
+            pass
+        try:
+            ok, _ = ipc.comandar(["set_property", "speed", alvo],
+                                 timeout=_ESPELHO_IPC_TIMEOUT)
+        except Exception:
+            return
+        if ok:
+            entrada["velocidade"] = alvo
+
     def _sincronizar_players_extras(self) -> None:
         if not getattr(self, "is_playing", False):
             return
@@ -1067,16 +1088,13 @@ class MediaPlayer:
                         ["seek", round(float(pos_mestre), 3), "absolute"],
                         timeout=_ESPELHO_IPC_TIMEOUT)
                     if ok:
-                        ipc.comandar(["set_property", "speed", 1.0],
-                                     timeout=_ESPELHO_IPC_TIMEOUT)
+                        self._definir_velocidade_extra(entrada, ipc, 1.0)
                 elif abs(desvio) >= _ESPELHO_DESVIO_FINO:
                     velocidade = (_ESPELHO_VEL_LENTA if desvio > 0
                                   else _ESPELHO_VEL_RAPIDA)
-                    ipc.comandar(["set_property", "speed", velocidade],
-                                 timeout=_ESPELHO_IPC_TIMEOUT)
+                    self._definir_velocidade_extra(entrada, ipc, velocidade)
                 else:
-                    ipc.comandar(["set_property", "speed", 1.0],
-                                 timeout=_ESPELHO_IPC_TIMEOUT)
+                    self._definir_velocidade_extra(entrada, ipc, 1.0)
             except Exception:
                 pass
 
@@ -1568,6 +1586,7 @@ class MediaPlayer:
                 self._pipe_mpv = nome_pipe_mpv(self._contador_pipe)
                 return [
                     exe, '--no-border',
+                    '--hwdec=auto-safe',
                     '--really-quiet', '--no-terminal',
                     f'--input-ipc-server={self._pipe_mpv}',
                     '--keep-open=no',
@@ -1586,6 +1605,7 @@ class MediaPlayer:
                 'mpv', '--fullscreen',
                 *_opcoes_telao_mpv(self._monitor_alvo().name,
                                    self._indice_screennumber()),
+                '--hwdec=auto-safe',
                 '--really-quiet', '--no-terminal',
                 *opts,
                 '--',
@@ -1627,6 +1647,7 @@ class MediaPlayer:
             self._pipe_mpv = nome_pipe_mpv(self._contador_pipe)
             return [
                 exe, '--no-border',
+                '--hwdec=auto-safe',
                 '--really-quiet', '--no-terminal',
                 f'--input-ipc-server={self._pipe_mpv}',
                 '--keep-open=no',
@@ -1641,6 +1662,7 @@ class MediaPlayer:
             'mpv', '--fullscreen',
             *_opcoes_telao_mpv(self._monitor_alvo().name,
                                self._indice_screennumber()),
+            '--hwdec=auto-safe',
             '--really-quiet', '--no-terminal',
             *opts,
             *_MPV_YTDL_OPCOES,
@@ -2080,7 +2102,6 @@ class MediaPlayer:
             return
 
         if getattr(self, "_players_extras", None):
-            self._sincronizar_espelhamento(forcar=True)
             return
 
         # No Linux o pause congela o player (SIGSTOP no grupo): o servidor
